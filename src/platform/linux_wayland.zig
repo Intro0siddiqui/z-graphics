@@ -651,24 +651,7 @@ pub fn shouldClose(state: *const WaylandWindowState) bool {
     return state.should_close;
 }
 
-pub fn flush(state: *WaylandWindowState) void {
-    _ = wl.wl_display_flush(state.display);
-}
-
-pub fn dispatchEvents(state: *WaylandWindowState) void {
-    _ = wl.wl_display_flush(state.display);
-    var pfd = wl_pollfd{
-        .fd = wl.wl_display_get_fd(state.display),
-        .events = POLLIN,
-        .revents = 0,
-    };
-    const ready = poll(@ptrCast(&pfd), 1, 0);
-    if (ready > 0 and (pfd.revents & POLLIN) != 0) {
-        _ = wl.wl_display_dispatch(state.display);
-    } else {
-        _ = wl.wl_display_dispatch_pending(state.display);
-    }
-
+fn tickKeyRepeat(state: *WaylandWindowState) void {
     if (state.keyboard != null and state.repeat_rate > 0) {
         if (state.repeat_key) |rkey| {
             const now = nowMs();
@@ -688,4 +671,26 @@ pub fn dispatchEvents(state: *WaylandWindowState) void {
             }
         }
     }
+}
+
+pub fn flush(state: *WaylandWindowState) void {
+    _ = wl.wl_display_flush(state.display);
+    tickKeyRepeat(state);
+}
+
+pub fn dispatchEvents(state: *WaylandWindowState) void {
+    _ = wl.wl_display_flush(state.display);
+    var pfd = wl_pollfd{
+        .fd = wl.wl_display_get_fd(state.display),
+        .events = POLLIN,
+        .revents = 0,
+    };
+    const ready = poll(@ptrCast(&pfd), 1, 0);
+    if (ready > 0 and (pfd.revents & POLLIN) != 0) {
+        _ = wl.wl_display_dispatch(state.display);
+    } else {
+        _ = wl.wl_display_dispatch_pending(state.display);
+    }
+
+    tickKeyRepeat(state);
 }
