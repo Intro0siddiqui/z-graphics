@@ -262,7 +262,6 @@ fn keyboard_key(data: ?*anyopaque, keyboard: ?*wl.wl_keyboard, serial: u32, time
     const is_down = (key_state != 0);
 
     // Explicitly track modifier keys directly to prevent any ordering race with modifiers event
-    const is_modifier = (key == 42 or key == 54 or key == 29 or key == 97 or key == 56 or key == 100);
     if (key == 42 or key == 54) { // KEY_LEFTSHIFT, KEY_RIGHTSHIFT
         state.shift_pressed = is_down;
     } else if (key == 29 or key == 97) { // KEY_LEFTCTRL, KEY_RIGHTCTRL
@@ -271,7 +270,15 @@ fn keyboard_key(data: ?*anyopaque, keyboard: ?*wl.wl_keyboard, serial: u32, time
         state.alt_pressed = is_down;
     }
 
-    if (!is_modifier) {
+    // Exclude modifier and lock keys from key repeat:
+    // Shift (42, 54), Ctrl (29, 97), Alt (56, 100), Meta (125, 126),
+    // CapsLock (58), NumLock (69), ScrollLock (70).
+    const is_non_repeating = switch (key) {
+        42, 54, 29, 97, 56, 100, 125, 126, 58, 69, 70 => true,
+        else => false,
+    };
+
+    if (!is_non_repeating) {
         if (is_down and state.repeat_rate > 0) {
             state.repeat_key = key;
             state.repeat_next_ms = nowMs() + @as(i64, state.repeat_delay_ms);
@@ -308,8 +315,8 @@ fn keyboard_modifiers(data: ?*anyopaque, keyboard: ?*wl.wl_keyboard, serial: u32
 }
 
 fn nowMs() i64 {
-    var ts: std.posix.timespec = undefined;
-    _ = std.posix.system.clock_gettime(.MONOTONIC, &ts);
+    var ts: std.posix.timespec = .{ .sec = 0, .nsec = 0 };
+    if (std.posix.system.clock_gettime(.MONOTONIC, &ts) != 0) return 0;
     return @as(i64, ts.sec) * 1000 + @divTrunc(@as(i64, ts.nsec), 1_000_000);
 }
 
@@ -318,7 +325,10 @@ fn keyboard_repeat_info(data: ?*anyopaque, keyboard: ?*wl.wl_keyboard, rate: i32
     if (data == null) return;
     const state: *WaylandWindowState = @ptrCast(@alignCast(data.?));
     state.repeat_rate = rate;
-    state.repeat_delay_ms = delay;
+    state.repeat_delay_ms = @max(delay, 0);
+    if (rate <= 0) {
+        state.repeat_key = null;
+    }
 }
 
 const keyboard_listener = wl.wl_keyboard_listener{
@@ -354,6 +364,10 @@ fn seat_capabilities(data: ?*anyopaque, seat: ?*wl.wl_seat, capabilities: u32) c
     } else if ((capabilities & WL_SEAT_CAPABILITY_KEYBOARD) == 0 and state.keyboard != null) {
         wl.wl_keyboard_release(state.keyboard.?);
         state.keyboard = null;
+        state.repeat_key = null;
+        state.shift_pressed = false;
+        state.ctrl_pressed = false;
+        state.alt_pressed = false;
     }
 }
 
@@ -655,8 +669,8 @@ pub fn dispatchEvents(state: *WaylandWindowState) void {
         _ = wl.wl_display_dispatch_pending(state.display);
     }
 
-    if (state.repeat_key) |rkey| {
-        if (state.repeat_rate > 0) {
+    if (state.keyboard != null and state.repeat_rate > 0) {
+        if (state.repeat_key) |rkey| {
             const now = nowMs();
             if (now >= state.repeat_next_ms) {
                 var modifiers: u32 = 0;
@@ -667,7 +681,10 @@ pub fn dispatchEvents(state: *WaylandWindowState) void {
                     cb(rkey, 1, modifiers);
                 }
                 const interval_ms = @max(@as(i64, 1), @divTrunc(@as(i64, 1000), @as(i64, state.repeat_rate)));
-                state.repeat_next_ms = now + interval_ms;
+                state.repeat_next_ms += interval_ms;
+                if (now - state.repeat_next_ms > interval_ms * 2) {
+                    state.repeat_next_ms = now + interval_ms;
+                }
             }
         }
     }
