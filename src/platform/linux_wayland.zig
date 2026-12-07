@@ -651,26 +651,32 @@ pub fn shouldClose(state: *const WaylandWindowState) bool {
     return state.should_close;
 }
 
+threadlocal var in_repeat_cb: bool = false;
+
 fn tickKeyRepeat(state: *WaylandWindowState) void {
-    if (state.keyboard != null and state.repeat_rate > 0) {
-        if (state.repeat_key) |rkey| {
-            const now = nowMs();
-            if (now >= state.repeat_next_ms) {
-                var modifiers: u32 = 0;
-                if (state.shift_pressed) modifiers |= (1 << 0);
-                if (state.alt_pressed) modifiers |= (1 << 1);
-                if (state.ctrl_pressed) modifiers |= (1 << 2);
-                if (global_keyboard_callback) |cb| {
-                    cb(rkey, 1, modifiers);
-                }
-                const interval_ms = @max(@as(i64, 1), @divTrunc(@as(i64, 1000), @as(i64, state.repeat_rate)));
-                state.repeat_next_ms += interval_ms;
-                if (now - state.repeat_next_ms > interval_ms * 2) {
-                    state.repeat_next_ms = now + interval_ms;
-                }
-            }
-        }
-    }
+    if (in_repeat_cb) return;
+    const rate = state.repeat_rate;
+    if (state.keyboard == null or rate <= 0) return;
+    const rkey = state.repeat_key orelse return;
+    const now = nowMs();
+    if (now < state.repeat_next_ms) return;
+
+    var modifiers: u32 = 0;
+    if (state.shift_pressed) modifiers |= (1 << 0);
+    if (state.alt_pressed) modifiers |= (1 << 1);
+    if (state.ctrl_pressed) modifiers |= (1 << 2);
+
+    const interval_ms = @max(@as(i64, 1), @divTrunc(@as(i64, 1000), @as(i64, rate)));
+    const next = state.repeat_next_ms + interval_ms;
+    state.repeat_next_ms = if (now - next > interval_ms * 2)
+        now + interval_ms
+    else
+        @max(next, now + 1);
+
+    const cb = global_keyboard_callback orelse return;
+    in_repeat_cb = true;
+    defer in_repeat_cb = false;
+    cb(rkey, 1, modifiers);
 }
 
 pub fn flush(state: *WaylandWindowState) void {
