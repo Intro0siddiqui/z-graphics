@@ -973,7 +973,10 @@ fn testMSAA(surface: zgraphics.ZawraGraphicsHandle) void {
     _ = zgraphics.ZG_UploadTexture(surface, texture, &pixel_data, 64);
 
     // Disable MSAA (samples=1)
-    zgraphics.ZG_SetMSAA(surface, 1);
+    if (!zgraphics.ZG_SetMSAA(surface, 1)) {
+        std.debug.print("testMSAA: FAIL - ZG_SetMSAA(1) returned false\n", .{});
+        return;
+    }
     if (!renderFullFrame(surface, pipeline, texture)) {
         std.debug.print("testMSAA: FAIL - MSAA=1 frame failed\n", .{});
         return;
@@ -981,7 +984,10 @@ fn testMSAA(surface: zgraphics.ZawraGraphicsHandle) void {
     std.debug.print("testMSAA: frame with MSAA=1 OK\n", .{});
 
     // Enable 4x MSAA
-    zgraphics.ZG_SetMSAA(surface, 4);
+    if (!zgraphics.ZG_SetMSAA(surface, 4)) {
+        std.debug.print("testMSAA: FAIL - ZG_SetMSAA(4) returned false\n", .{});
+        return;
+    }
     if (!renderFullFrame(surface, pipeline, texture)) {
         std.debug.print("testMSAA: FAIL - MSAA=4 frame failed\n", .{});
         return;
