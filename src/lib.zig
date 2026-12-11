@@ -685,24 +685,19 @@ pub export fn ZG_SetVSync(handle: ZawraGraphicsHandle, enabled: bool) void {
 pub export fn ZG_RecreateSwapchain(handle: ZawraGraphicsHandle, width: u32, height: u32) void {
     if (builtin.os.tag == .linux) {
         const surface: *vulkan.VulkanSurface = @ptrCast(@alignCast(handle));
-        vulkan.recreateSwapchain(surface, width, height);
+        _ = vulkan.recreateSwapchain(surface, width, height);
     } else if (builtin.os.tag == .macos) {
         const surface: *macos_metal.MetalSurface = @ptrCast(@alignCast(handle));
         macos_metal.recreateSwapchain(surface, width, height);
     }
 }
 
-pub export fn ZG_SetMSAA(handle: ZawraGraphicsHandle, samples: u32) void {
+pub export fn ZG_SetMSAA(handle: ZawraGraphicsHandle, samples: u32) bool {
     if (builtin.os.tag == .linux) {
         const surface: *vulkan.VulkanSurface = @ptrCast(@alignCast(handle));
-        const clamped: u32 = switch (samples) {
-            2 => 2,
-            4 => 4,
-            8 => 8,
-            else => 1,
-        };
-        surface.msaa_samples = clamped;
+        return vulkan.setMSAA(surface, samples);
     }
+    return false;
 }
 
 pub export fn ZG_CmdBindVertexBuffers(
@@ -996,14 +991,12 @@ pub export fn ZG_CreateStencilPipeline(handle: ?ZawraGraphicsHandle, desc: *cons
 
 pub export fn ZG_CmdSetStencilMask(cmd: ZawraGraphicsCommandBuffer, compare_op: u32, reference: u32, compare_mask: u32, write_mask: u32, fail_op: u32, depth_fail_op: u32, pass_op: u32) void {
     _ = compare_op;
-    _ = compare_mask;
-    _ = write_mask;
     _ = fail_op;
     _ = depth_fail_op;
     _ = pass_op;
     if (builtin.os.tag == .linux) {
         const c_cmd: *vulkan.VulkanCommandBuffer = @ptrCast(@alignCast(cmd));
-        vulkan.cmdSetStencilMask(c_cmd, vulkan.VK_STENCIL_FACE_FRONT_AND_BACK, reference);
+        vulkan.cmdSetStencilMask(c_cmd, vulkan.VK_STENCIL_FACE_FRONT_AND_BACK, reference, compare_mask, write_mask);
     }
 }
 

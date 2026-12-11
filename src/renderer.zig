@@ -81,13 +81,30 @@ pub fn destroyState(state: *CompositorState) void {
 
 pub fn resize(state: *CompositorState, new_width: u32, new_height: u32) bool {
     const old_surface = state.surface orelse return false;
-    std.debug.assert(state.pipeline != null);
-    const pipeline = state.pipeline;
-    const vb = state.vertex_buffer.?;
+    if (new_width == 0 or new_height == 0) return false;
 
-    zg.ZG_DestroyBuffer(old_surface, vb);
-    zg.ZG_DestroyPipeline(old_surface, pipeline);
+    const is_windowed = if (builtin.os.tag == .linux) blk: {
+        const vk_surface: *const zg.ZawraGraphicsSurface = @ptrCast(@alignCast(old_surface));
+        break :blk vk_surface.window != null and vk_surface.swapchain != null;
+    } else false;
+
+    if (is_windowed) {
+        zg.ZG_RecreateSwapchain(old_surface, new_width, new_height);
+        state.width = new_width;
+        state.height = new_height;
+        return true;
+    }
+
+    if (state.vertex_buffer) |vb| {
+        zg.ZG_DestroyBuffer(old_surface, vb);
+        state.vertex_buffer = null;
+    }
+    if (state.pipeline) |pipeline| {
+        zg.ZG_DestroyPipeline(old_surface, pipeline);
+        state.pipeline = null;
+    }
     zg.ZG_DestroySurface(old_surface);
+    state.surface = null;
 
     const new_surface = zg.ZG_CreateSurface(null, new_width, new_height) orelse return false;
     state.surface = new_surface;
