@@ -135,12 +135,8 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
         });
 
         const instance_extension_sets = [_][]const [*:0]const u8{
-            // Preferred: Both Wayland and X11 surfaces + headless + external memory
-            &.{ "VK_KHR_surface", "VK_KHR_wayland_surface", "VK_KHR_xlib_surface", "VK_EXT_headless_surface", "VK_KHR_external_memory_capabilities" },
-            // Wayland + headless + external memory
+            // Preferred: Wayland + headless + external memory
             &.{ "VK_KHR_surface", "VK_KHR_wayland_surface", "VK_EXT_headless_surface", "VK_KHR_external_memory_capabilities" },
-            // X11 + headless + external memory
-            &.{ "VK_KHR_surface", "VK_KHR_xlib_surface", "VK_EXT_headless_surface", "VK_KHR_external_memory_capabilities" },
             // Headless + external memory
             &.{ "VK_KHR_surface", "VK_EXT_headless_surface", "VK_KHR_external_memory_capabilities" },
             // Minimal headless

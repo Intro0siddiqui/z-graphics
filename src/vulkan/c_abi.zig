@@ -47,7 +47,6 @@ pub const c = struct {
     pub const VK_STRUCTURE_TYPE_FENCE_CREATE_INFO = 8;
     pub const VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO = 14;
     pub const VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO = 15;
-    pub const VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR = 1000004000;
     pub const VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR = 1000008000;
     pub const VK_STRUCTURE_TYPE_PRESENT_INFO_KHR = 1000001001;
     pub const VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO = 1000071000;
@@ -191,14 +190,6 @@ pub const c = struct {
         enabledExtensionCount: u32 = 0,
         ppEnabledExtensionNames: ?[*]const [*:0]const u8 = null,
         pEnabledFeatures: ?*const VkPhysicalDeviceFeatures = null,
-    };
-
-    pub const VkXlibSurfaceCreateInfoKHR = extern struct {
-        sType: VkStructureType = VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR,
-        pNext: ?*const anyopaque = null,
-        flags: u32 = 0,
-        dpy: *anyopaque,
-        window: usize,
     };
 
     pub const VkAndroidSurfaceCreateInfoKHR = extern struct {
@@ -760,7 +751,6 @@ pub const c = struct {
         memoryTypeBits: u32,
     };
 
-    pub const PFN_vkCreateXlibSurfaceKHR = *const fn (VkInstance, *const VkXlibSurfaceCreateInfoKHR, ?*const anyopaque, *VkSurfaceKHR) callconv(.c) VkResult;
     pub const PFN_vkCreateAndroidSurfaceKHR = *const fn (VkInstance, *const VkAndroidSurfaceCreateInfoKHR, ?*const anyopaque, *VkSurfaceKHR) callconv(.c) VkResult;
     pub const PFN_vkGetMemoryFdKHR = *const fn (VkDevice, ?*const anyopaque, *i32) callconv(.c) VkResult;
     pub const PFN_vkImportMemoryFdKHR = *const fn (VkDevice, *const VkImportMemoryFdInfoKHR, *VkDeviceMemory) callconv(.c) VkResult;

@@ -27,7 +27,6 @@ pub fn build(b: *std.Build) void {
             .flags = &.{},
         });
         lib_mod.linkSystemLibrary("wayland-client", .{});
-        lib_mod.linkSystemLibrary("X11", .{});
     }
 
     // Build the static library
@@ -83,7 +82,6 @@ pub fn build(b: *std.Build) void {
     if (target.result.os.tag == .linux) {
         smoke_test.root_module.linkSystemLibrary("vulkan", .{});
         if (!target.result.abi.isAndroid()) {
-            smoke_test.root_module.linkSystemLibrary("X11", .{});
             smoke_test.root_module.linkSystemLibrary("wayland-client", .{});
         }
     } else if (target.result.os.tag == .macos) {
