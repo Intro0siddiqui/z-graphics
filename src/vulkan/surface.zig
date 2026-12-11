@@ -1,0 +1,1065 @@
+const std = @import("std");
+const zgraphics = @import("../lib.zig");
+const builtin = @import("builtin");
+const c_abi = @import("c_abi.zig");
+const c = c_abi.c;
+const mod_types = @import("types.zig");
+const waitFenceIfPending = mod_types.waitFenceIfPending;
+const createOffscreenFramebuffer = mod_types.createOffscreenFramebuffer;
+const createMainRenderPass = mod_types.createMainRenderPass;
+const createCommandPoolBundle = mod_types.createCommandPoolBundle;
+const VulkanSurface = mod_types.VulkanSurface;
+const MAX_SWAPCHAIN_IMAGES = mod_types.MAX_SWAPCHAIN_IMAGES;
+const destroyOffscreenImage = mod_types.destroyOffscreenImage;
+const createMsaaTargets = mod_types.createMsaaTargets;
+const getMaxMSAASamples = mod_types.getMaxMSAASamples;
+const MsaaTargets = mod_types.MsaaTargets;
+const destroyMsaaTargets = mod_types.destroyMsaaTargets;
+const OffscreenImage = mod_types.OffscreenImage;
+const platform = mod_types.platform;
+const createOffscreenImage = mod_types.createOffscreenImage;
+
+pub const SurfaceFormatChoice = struct {
+    format: c.VkFormat,
+    color_space: u32,
+};
+/// Picks a usable format/color-space pair instead of blindly assuming
+/// VK_FORMAT_B8G8R8A8_UNORM is present.
+pub fn chooseSurfaceFormat(physical_device: c.VkPhysicalDevice, surface: c.VkSurfaceKHR) ?SurfaceFormatChoice {
+    var count: u32 = 0;
+    if (c.vkGetPhysicalDeviceSurfaceFormatsKHR(physical_device, surface, &count, null) != c.VK_SUCCESS) return null;
+    if (count == 0) return null;
+
+    const formats = std.heap.page_allocator.alloc(c.VkSurfaceFormatKHR, count) catch return null;
+    defer std.heap.page_allocator.free(formats);
+
+    var filled = count;
+    if (c.vkGetPhysicalDeviceSurfaceFormatsKHR(physical_device, surface, &filled, formats.ptr) != c.VK_SUCCESS) return null;
+    if (filled == 0) return null;
+
+    // A lone VK_FORMAT_UNDEFINED entry means "any format is accepted".
+    if (filled == 1 and formats[0].format == c.VK_FORMAT_UNDEFINED) {
+        return .{ .format = c.VK_FORMAT_B8G8R8A8_UNORM, .color_space = c.VK_COLOR_SPACE_SRGB_NONLINEAR_KHR };
+    }
+
+    const preferred = [_]c.VkFormat{ c.VK_FORMAT_B8G8R8A8_UNORM, c.VK_FORMAT_R8G8B8A8_UNORM };
+    for (preferred) |want| {
+        for (formats[0..filled]) |entry| {
+            if (entry.format == want and entry.colorSpace == c.VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+                return .{ .format = entry.format, .color_space = entry.colorSpace };
+            }
+        }
+    }
+    for (formats[0..filled]) |entry| {
+        if (entry.format != c.VK_FORMAT_UNDEFINED and entry.colorSpace == c.VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+            return .{ .format = entry.format, .color_space = entry.colorSpace };
+        }
+    }
+    return .{ .format = formats[0].format, .color_space = formats[0].colorSpace };
+}
+
+pub fn chooseCompositeAlpha(supported: u32) u32 {
+    const candidates = [_]u32{
+        c.VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
+        c.VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR,
+        c.VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR,
+        c.VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR,
+    };
+    for (candidates) |candidate| {
+        if (supported & candidate != 0) return candidate;
+    }
+    return c.VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+}
+
+/// Returns the image count to request, or null when the driver's minimum does
+/// not fit into MAX_SWAPCHAIN_IMAGES.
+pub fn chooseSwapchainImageCount(caps: c.VkSurfaceCapabilitiesKHR) ?u32 {
+    const requested = @max(caps.minImageCount, 2);
+    if (caps.maxImageCount != 0 and requested > caps.maxImageCount) return null;
+    if (requested > MAX_SWAPCHAIN_IMAGES) return null;
+    return requested;
+}
+
+/// Queries whether the driver can export/import an image with the given handle
+/// type. Returns the VkExternalMemoryFeatureFlags, or null when the entry point
+/// is unavailable.
+pub fn probeExternalImageExport(
+    instance: c.VkInstance,
+    physical_device: c.VkPhysicalDevice,
+    handle_type: u32,
+    tiling: u32,
+    drm_modifier: ?u64,
+) ?u32 {
+    const pfn = @as(?c.PFN_vkGetPhysicalDeviceExternalImageFormatPropertiesKHR, @ptrCast(@alignCast(c.vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceExternalImageFormatPropertiesKHR")))) orelse
+        @as(?c.PFN_vkGetPhysicalDeviceExternalImageFormatPropertiesKHR, @ptrCast(@alignCast(c.vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceExternalImageFormatProperties"))));
+    if (pfn == null) return null;
+
+    var modifier_info = std.mem.zeroInit(c.VkPhysicalDeviceImageDrmFormatModifierInfoEXT, .{
+        .drmFormatModifier = drm_modifier orelse c.DRM_FORMAT_MOD_LINEAR,
+        .sharingMode = 0, // VK_SHARING_MODE_EXCLUSIVE
+    });
+    const image_info = std.mem.zeroInit(c.VkPhysicalDeviceImageFormatInfo2, .{
+        .pNext = if (drm_modifier != null) @as(?*const anyopaque, @ptrCast(&modifier_info)) else null,
+        .format = c.VK_FORMAT_R8G8B8A8_UNORM,
+        .imageType = c.VK_IMAGE_TYPE_2D,
+        .tiling = tiling,
+        .usage = c.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | c.VK_IMAGE_USAGE_TRANSFER_SRC_BIT | c.VK_IMAGE_USAGE_SAMPLED_BIT,
+    });
+    const external_info = std.mem.zeroInit(c.VkPhysicalDeviceExternalImageFormatInfo, .{ .handleType = handle_type });
+    var props = std.mem.zeroInit(c.VkExternalImageFormatProperties, .{});
+    if (pfn.?(physical_device, &image_info, &external_info, &props) != c.VK_SUCCESS) return null;
+    return props.externalMemoryProperties.externalMemoryFeatures;
+}
+
+pub fn getDeviceProperty(handle: *VulkanSurface, name: u32) u32 {
+    if (name == 0) { // MAX_TEXTURE_SIZE
+        var props: c.VkPhysicalDeviceProperties = std.mem.zeroes(c.VkPhysicalDeviceProperties);
+        c.vkGetPhysicalDeviceProperties(handle.physical_device, &props);
+        return props.limits.maxImageDimension2D;
+    }
+    if (name == 1) return 1; // NPOT_SUPPORT
+    if (name == 2) return 1; // UNPACK_SUBIMAGE_SUPPORT
+    return 0;
+}
+
+pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurface {
+    if (builtin.os.tag != .linux) return null;
+    return blk: {
+        const app_info = std.mem.zeroInit(c.VkApplicationInfo, .{
+            .sType = c.VK_STRUCTURE_TYPE_APPLICATION_INFO,
+            .pApplicationName = "Zawra",
+            .applicationVersion = c.VK_MAKE_VERSION(1, 0, 0),
+            .pEngineName = "Zawra",
+            .engineVersion = c.VK_MAKE_VERSION(1, 0, 0),
+            .apiVersion = c.VK_API_VERSION_1_0,
+        });
+
+        const instance_extension_sets = [_][]const [*:0]const u8{
+            // Preferred: Both Wayland and X11 surfaces + headless + external memory
+            &.{ "VK_KHR_surface", "VK_KHR_wayland_surface", "VK_KHR_xlib_surface", "VK_EXT_headless_surface", "VK_KHR_external_memory_capabilities" },
+            // Wayland + headless + external memory
+            &.{ "VK_KHR_surface", "VK_KHR_wayland_surface", "VK_EXT_headless_surface", "VK_KHR_external_memory_capabilities" },
+            // X11 + headless + external memory
+            &.{ "VK_KHR_surface", "VK_KHR_xlib_surface", "VK_EXT_headless_surface", "VK_KHR_external_memory_capabilities" },
+            // Headless + external memory
+            &.{ "VK_KHR_surface", "VK_EXT_headless_surface", "VK_KHR_external_memory_capabilities" },
+            // Minimal headless
+            &.{ "VK_KHR_surface", "VK_EXT_headless_surface" },
+            // Bare surface
+            &.{"VK_KHR_surface"},
+        };
+
+        var instance: c.VkInstance = null;
+        for (instance_extension_sets) |extension_set| {
+            const create_info = c.VkInstanceCreateInfo{
+                .sType = c.VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+                .pNext = null,
+                .flags = 0,
+                .pApplicationInfo = &app_info,
+                .enabledLayerCount = 0,
+                .ppEnabledLayerNames = null,
+                .enabledExtensionCount = @intCast(extension_set.len),
+                .ppEnabledExtensionNames = @ptrCast(extension_set.ptr),
+            };
+            if (c.vkCreateInstance(&create_info, null, &instance) == c.VK_SUCCESS) break;
+        }
+        if (instance == null) break :blk null;
+
+        var device_count: u32 = 0;
+        _ = c.vkEnumeratePhysicalDevices(instance, &device_count, null);
+        if (device_count == 0) {
+            c.vkDestroyInstance(instance, null);
+            break :blk null;
+        }
+
+        const devices = std.heap.page_allocator.alloc(c.VkPhysicalDevice, device_count) catch {
+            c.vkDestroyInstance(instance, null);
+            break :blk null;
+        };
+        defer std.heap.page_allocator.free(devices);
+        _ = c.vkEnumeratePhysicalDevices(instance, &device_count, devices.ptr);
+        const physical_device = devices[0];
+
+        const max_msaa = getMaxMSAASamples(physical_device);
+        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] createSurface: max MSAA samples={}\n", .{max_msaa});
+
+        var queue_family_count: u32 = 0;
+        c.vkGetPhysicalDeviceQueueFamilyProperties(physical_device, &queue_family_count, null);
+        const queue_families = std.heap.page_allocator.alloc(c.VkQueueFamilyProperties, queue_family_count) catch {
+            c.vkDestroyInstance(instance, null);
+            break :blk null;
+        };
+        defer std.heap.page_allocator.free(queue_families);
+        c.vkGetPhysicalDeviceQueueFamilyProperties(physical_device, &queue_family_count, queue_families.ptr);
+
+        var graphics_family: ?u32 = null;
+        for (queue_families, 0..) |family, i| {
+            if ((family.queueFlags & c.VK_QUEUE_GRAPHICS_BIT) != 0) {
+                graphics_family = @intCast(i);
+                break;
+            }
+        }
+        if (graphics_family == null) {
+            c.vkDestroyInstance(instance, null);
+            break :blk null;
+        }
+
+        const queue_priority: f32 = 1.0;
+        const queue_create_info = std.mem.zeroInit(c.VkDeviceQueueCreateInfo, .{
+            .sType = c.VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+            .queueFamilyIndex = graphics_family.?,
+            .queueCount = 1,
+            .pQueuePriorities = &queue_priority,
+        });
+
+        const device_features = std.mem.zeroInit(c.VkPhysicalDeviceFeatures, .{});
+        const device_extensions = [_][*:0]const u8{
+            "VK_KHR_external_memory",
+            "VK_KHR_external_memory_fd",
+            "VK_EXT_external_memory_dma_buf",
+            "VK_EXT_image_drm_format_modifier",
+            "VK_KHR_swapchain",
+            "VK_KHR_sampler_ycbcr_conversion",
+        };
+
+        const device_create_info = c.VkDeviceCreateInfo{
+            .sType = c.VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+            .pNext = null,
+            .flags = 0,
+            .queueCreateInfoCount = 1,
+            .pQueueCreateInfos = @as([*]const c.VkDeviceQueueCreateInfo, @ptrCast(&queue_create_info)),
+            .enabledLayerCount = 0,
+            .ppEnabledLayerNames = null,
+            .enabledExtensionCount = device_extensions.len,
+            .ppEnabledExtensionNames = @ptrCast(&device_extensions),
+            .pEnabledFeatures = &device_features,
+        };
+
+        var device: c.VkDevice = null;
+        var external_memory_enabled = false;
+        var dmabuf_enabled = false;
+        var drm_modifier_enabled = false;
+        var ycbcr_enabled = false;
+
+        // Tier 1: Modern DMA-BUF + DRM format modifier extensions
+        if (c.vkCreateDevice(physical_device, &device_create_info, null, &device) == c.VK_SUCCESS) {
+            external_memory_enabled = true;
+            dmabuf_enabled = true;
+            drm_modifier_enabled = true;
+            ycbcr_enabled = true;
+        } else {
+            // Tier 2: Fallback without VK_EXT_image_drm_format_modifier (uses VK_IMAGE_TILING_LINEAR for offscreen surfaces)
+            if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] createSurface: Tier 1 failed, trying fallback without drm_format_modifier\n", .{});
+            const fallback_dmabuf_extensions = [_][*:0]const u8{
+                "VK_KHR_external_memory",
+                "VK_KHR_external_memory_fd",
+                "VK_EXT_external_memory_dma_buf",
+                "VK_KHR_swapchain",
+                "VK_KHR_sampler_ycbcr_conversion",
+            };
+            const fallback_dmabuf_create_info = std.mem.zeroInit(c.VkDeviceCreateInfo, .{
+                .sType = c.VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+                .queueCreateInfoCount = 1,
+                .pQueueCreateInfos = @as([*]const c.VkDeviceQueueCreateInfo, @ptrCast(&queue_create_info)),
+                .pEnabledFeatures = &device_features,
+                .enabledExtensionCount = fallback_dmabuf_extensions.len,
+                .ppEnabledExtensionNames = @as([*]const [*:0]const u8, @ptrCast(&fallback_dmabuf_extensions)),
+            });
+            if (c.vkCreateDevice(physical_device, &fallback_dmabuf_create_info, null, &device) == c.VK_SUCCESS) {
+                external_memory_enabled = true;
+                dmabuf_enabled = true;
+                drm_modifier_enabled = false;
+                ycbcr_enabled = true;
+            } else {
+                // Tier 3: OPAQUE_FD external memory only (e.g. NVIDIA, which
+                // does not advertise VK_EXT_external_memory_dma_buf).
+                if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] createSurface: Tier 2 failed, trying opaque-fd external memory\n", .{});
+                const opaque_fd_extensions = [_][*:0]const u8{
+                    "VK_KHR_external_memory",
+                    "VK_KHR_external_memory_fd",
+                    "VK_KHR_swapchain",
+                    "VK_KHR_sampler_ycbcr_conversion",
+                };
+                const opaque_fd_create_info = std.mem.zeroInit(c.VkDeviceCreateInfo, .{
+                    .sType = c.VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+                    .queueCreateInfoCount = 1,
+                    .pQueueCreateInfos = @as([*]const c.VkDeviceQueueCreateInfo, @ptrCast(&queue_create_info)),
+                    .pEnabledFeatures = &device_features,
+                    .enabledExtensionCount = opaque_fd_extensions.len,
+                    .ppEnabledExtensionNames = @as([*]const [*:0]const u8, @ptrCast(&opaque_fd_extensions)),
+                });
+                if (c.vkCreateDevice(physical_device, &opaque_fd_create_info, null, &device) == c.VK_SUCCESS) {
+                    external_memory_enabled = true;
+                    dmabuf_enabled = false;
+                    drm_modifier_enabled = false;
+                    ycbcr_enabled = true;
+                } else {
+                    // Tier 4: Swapchain + YCbCr only (no external memory)
+                    if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] createSurface: Tier 3 failed, trying swapchain + ycbcr\n", .{});
+                    const ycbcr_extensions = [_][*:0]const u8{
+                        "VK_KHR_swapchain",
+                        "VK_KHR_sampler_ycbcr_conversion",
+                    };
+                    const ycbcr_create_info = std.mem.zeroInit(c.VkDeviceCreateInfo, .{
+                        .sType = c.VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+                        .queueCreateInfoCount = 1,
+                        .pQueueCreateInfos = @as([*]const c.VkDeviceQueueCreateInfo, @ptrCast(&queue_create_info)),
+                        .pEnabledFeatures = &device_features,
+                        .enabledExtensionCount = ycbcr_extensions.len,
+                        .ppEnabledExtensionNames = @as([*]const [*:0]const u8, @ptrCast(&ycbcr_extensions)),
+                    });
+                    if (c.vkCreateDevice(physical_device, &ycbcr_create_info, null, &device) == c.VK_SUCCESS) {
+                        ycbcr_enabled = true;
+                    } else {
+                        // Tier 5: No extensions
+                        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] createSurface: Tier 4 failed, trying no extensions\n", .{});
+                        const fallback_create_info = std.mem.zeroInit(c.VkDeviceCreateInfo, .{
+                            .sType = c.VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+                            .queueCreateInfoCount = 1,
+                            .pQueueCreateInfos = @as([*]const c.VkDeviceQueueCreateInfo, @ptrCast(&queue_create_info)),
+                            .pEnabledFeatures = &device_features,
+                            .enabledExtensionCount = 0,
+                            .ppEnabledExtensionNames = null,
+                        });
+                        if (c.vkCreateDevice(physical_device, &fallback_create_info, null, &device) != c.VK_SUCCESS) {
+                            c.vkDestroyInstance(instance, null);
+                            break :blk null;
+                        }
+                    }
+                }
+            }
+        }
+        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] createSurface: external_memory={}, dmabuf={}, drm_modifier={}, ycbcr={}\n", .{ external_memory_enabled, dmabuf_enabled, drm_modifier_enabled, ycbcr_enabled });
+
+        var graphics_queue: c.VkQueue = null;
+        c.vkGetDeviceQueue(device, graphics_family.?, 0, &graphics_queue);
+
+        var surface: c.VkSurfaceKHR = null;
+        if (window) |w| {
+            const ok = platform.createVkSurface(instance, @ptrCast(&c.vkGetInstanceProcAddr), w, &surface);
+            if (!ok) {
+                std.debug.print("[Z-GRAPHICS] createSurface: platform.createVkSurface failed\n", .{});
+            }
+        } else {
+            std.debug.print("[Z-GRAPHICS] createSurface: no window provided, headless mode\n", .{});
+        }
+
+        // Resolve the presentation extent before creating the offscreen image so
+        // that the render target and the swapchain always agree on size.
+        var surface_width = width;
+        var surface_height = height;
+        var swapchain_format: c.VkFormat = c.VK_FORMAT_B8G8R8A8_UNORM;
+        var swapchain_color_space: u32 = c.VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+        var composite_alpha: u32 = c.VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+        var requested_image_count: u32 = 2;
+        if (window != null) {
+            var caps: c.VkSurfaceCapabilitiesKHR = undefined;
+            if (c.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_device, surface, &caps) != c.VK_SUCCESS) {
+                std.debug.print("[Z-GRAPHICS] createSurface: vkGetPhysicalDeviceSurfaceCapabilitiesKHR failed\n", .{});
+                c.vkDestroyDevice(device, null);
+                c.vkDestroyInstance(instance, null);
+                break :blk null;
+            }
+            if (caps.currentExtent.width != std.math.maxInt(u32)) {
+                surface_width = caps.currentExtent.width;
+                surface_height = caps.currentExtent.height;
+            }
+            surface_width = @max(caps.minImageExtent.width, @min(caps.maxImageExtent.width, surface_width));
+            surface_height = @max(caps.minImageExtent.height, @min(caps.maxImageExtent.height, surface_height));
+
+            // Presentation is a blit from the offscreen image into the swapchain.
+            if (caps.supportedUsageFlags & c.VK_IMAGE_USAGE_TRANSFER_DST_BIT == 0) {
+                std.debug.print("[Z-GRAPHICS] createSurface: swapchain images cannot be blit targets (TRANSFER_DST unsupported)\n", .{});
+                c.vkDestroyDevice(device, null);
+                c.vkDestroyInstance(instance, null);
+                break :blk null;
+            }
+            requested_image_count = chooseSwapchainImageCount(caps) orelse {
+                std.debug.print("[Z-GRAPHICS] createSurface: unsupported minImageCount={d} (max={d})\n", .{ caps.minImageCount, MAX_SWAPCHAIN_IMAGES });
+                c.vkDestroyDevice(device, null);
+                c.vkDestroyInstance(instance, null);
+                break :blk null;
+            };
+            composite_alpha = chooseCompositeAlpha(caps.supportedCompositeAlpha);
+            if (chooseSurfaceFormat(physical_device, surface)) |choice| {
+                swapchain_format = choice.format;
+                swapchain_color_space = choice.color_space;
+            } else {
+                std.debug.print("[Z-GRAPHICS] createSurface: could not negotiate a surface format\n", .{});
+                c.vkDestroyDevice(device, null);
+                c.vkDestroyInstance(instance, null);
+                break :blk null;
+            }
+        }
+
+        const export_handle_type: u32 = if (external_memory_enabled and dmabuf_enabled)
+            c.VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT
+        else
+            c.VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+
+        const offscreen = createOffscreenImage(
+            instance,
+            physical_device,
+            device,
+            surface_width,
+            surface_height,
+            external_memory_enabled,
+            dmabuf_enabled,
+            export_handle_type,
+            &drm_modifier_enabled,
+        ) orelse {
+            c.vkDestroyDevice(device, null);
+            c.vkDestroyInstance(instance, null);
+            break :blk null;
+        };
+        const image = offscreen.image;
+        const image_memory = offscreen.memory;
+        const image_view = offscreen.view;
+
+        var surface_msaa_samples: u32 = if (window != null) max_msaa else 1;
+        var msaa = MsaaTargets{};
+        if (surface_msaa_samples > 1) {
+            msaa = createMsaaTargets(physical_device, device, surface_width, surface_height, surface_msaa_samples);
+            if (msaa.color_view == null) {
+                destroyMsaaTargets(device, &msaa);
+                surface_msaa_samples = 1;
+            }
+            if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] createSurface: MSAA samples={}, color_view={any}, depth_view={any}\n", .{ surface_msaa_samples, msaa.color_view, msaa.depth_view });
+        }
+        const msaa_color_image = msaa.color_image;
+        const msaa_color_memory = msaa.color_memory;
+        const msaa_color_view = msaa.color_view;
+        const msaa_depth_image = msaa.depth_image;
+        const msaa_depth_memory = msaa.depth_memory;
+        const msaa_depth_view = msaa.depth_view;
+
+        const render_pass = createMainRenderPass(device, surface_msaa_samples);
+        if (render_pass == null) {
+            destroyMsaaTargets(device, &msaa);
+            c.vkDestroyImageView(device, image_view, null);
+            c.vkFreeMemory(device, image_memory, null);
+            c.vkDestroyImage(device, image, null);
+            c.vkDestroyDevice(device, null);
+            c.vkDestroyInstance(instance, null);
+            break :blk null;
+        }
+
+        const framebuffer = createOffscreenFramebuffer(device, render_pass, image_view, surface_width, surface_height, msaa_color_view, msaa_depth_view);
+        if (framebuffer == null) {
+            c.vkDestroyRenderPass(device, render_pass, null);
+            c.vkDestroyImageView(device, image_view, null);
+            c.vkFreeMemory(device, image_memory, null);
+            c.vkDestroyImage(device, image, null);
+            c.vkDestroyDevice(device, null);
+            c.vkDestroyInstance(instance, null);
+            break :blk null;
+        }
+
+        const fence_info = std.mem.zeroInit(c.VkFenceCreateInfo, .{ .sType = c.VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = c.VK_FENCE_CREATE_SIGNALED_BIT });
+        var fence: c.VkFence = null;
+        if (c.vkCreateFence(device, &fence_info, null, &fence) != c.VK_SUCCESS) {
+            c.vkDestroyFramebuffer(device, framebuffer, null);
+            c.vkDestroyRenderPass(device, render_pass, null);
+            c.vkDestroyImageView(device, image_view, null);
+            c.vkFreeMemory(device, image_memory, null);
+            c.vkDestroyImage(device, image, null);
+            c.vkDestroyDevice(device, null);
+            c.vkDestroyInstance(instance, null);
+            break :blk null;
+        }
+
+        var swapchain: c.VkSwapchainKHR = null;
+        if (window != null) {
+            var surface_caps: c.VkSurfaceCapabilitiesKHR = undefined;
+            if (c.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_device, surface, &surface_caps) != c.VK_SUCCESS) {
+                std.debug.print("[Z-GRAPHICS] createSurface: could not re-read surface capabilities\n", .{});
+                c.vkDestroyFence(device, fence, null);
+                c.vkDestroyFramebuffer(device, framebuffer, null);
+                c.vkDestroyRenderPass(device, render_pass, null);
+                c.vkDestroyImageView(device, image_view, null);
+                c.vkFreeMemory(device, image_memory, null);
+                c.vkDestroyImage(device, image, null);
+                c.vkDestroyDevice(device, null);
+                c.vkDestroyInstance(instance, null);
+                break :blk null;
+            }
+
+            const swapchain_info = std.mem.zeroInit(c.VkSwapchainCreateInfoKHR, .{
+                .sType = 1000001000, // VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR
+                .surface = surface,
+                .minImageCount = requested_image_count,
+                .imageFormat = swapchain_format,
+                .imageColorSpace = swapchain_color_space,
+                .imageExtent = .{ .width = surface_width, .height = surface_height },
+                .imageArrayLayers = 1,
+                .imageUsage = c.VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                .imageSharingMode = c.VK_SHARING_MODE_EXCLUSIVE,
+                .preTransform = surface_caps.currentTransform,
+                .compositeAlpha = composite_alpha,
+                .presentMode = c.VK_PRESENT_MODE_FIFO_KHR,
+                .clipped = 1,
+                .oldSwapchain = null,
+            });
+
+            if (c.vkCreateSwapchainKHR(device, &swapchain_info, null, &swapchain) != c.VK_SUCCESS) {
+                std.debug.print("[Z-GRAPHICS] createSurface: vkCreateSwapchainKHR failed (format={d}, colorSpace={d})\n", .{ swapchain_format, swapchain_color_space });
+            } else {
+                std.debug.print("[Z-GRAPHICS] createSurface: swapchain created format={d} colorSpace={d} {}x{}\n", .{ swapchain_format, swapchain_color_space, surface_width, surface_height });
+            }
+        }
+
+        const pool_sizes = [_]c.VkDescriptorPoolSize{
+            .{ .type = c.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 100 },
+            .{ .type = c.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 100 },
+            .{ .type = c.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = 100 },
+        };
+        const pool_info = std.mem.zeroInit(c.VkDescriptorPoolCreateInfo, .{
+            .sType = 33, // VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO
+            .flags = 0x2, // VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT
+            .maxSets = 100,
+            .poolSizeCount = pool_sizes.len,
+            .pPoolSizes = &pool_sizes,
+        });
+        var descriptor_pool: c.VkDescriptorPool = null;
+        if (c.vkCreateDescriptorPool(device, &pool_info, null, &descriptor_pool) != c.VK_SUCCESS) {
+            std.debug.print("[Z-GRAPHICS] createSurface: Warning - failed to create descriptor pool\n", .{});
+        }
+
+        const render_bundle = createCommandPoolBundle(device, graphics_family.?);
+        const render_pool = render_bundle.pool;
+        const render_cmd = render_bundle.cmd;
+        const transfer_bundle = createCommandPoolBundle(device, graphics_family.?);
+        const transfer_pool = transfer_bundle.pool;
+        const transfer_cmd = transfer_bundle.cmd;
+
+        const surface_obj = std.heap.page_allocator.create(VulkanSurface) catch {
+            if (render_pool != null) c.vkDestroyCommandPool(device, render_pool, null);
+            if (transfer_pool != null) c.vkDestroyCommandPool(device, transfer_pool, null);
+            if (descriptor_pool != null) c.vkDestroyDescriptorPool(device, descriptor_pool, null);
+            if (swapchain != null) c.vkDestroySwapchainKHR(device, swapchain, null);
+            c.vkDestroyFence(device, fence, null);
+            c.vkDestroyFramebuffer(device, framebuffer, null);
+            c.vkDestroyRenderPass(device, render_pass, null);
+            c.vkDestroyImageView(device, image_view, null);
+            c.vkFreeMemory(device, image_memory, null);
+            c.vkDestroyImage(device, image, null);
+            c.vkDestroyDevice(device, null);
+            c.vkDestroyInstance(instance, null);
+            break :blk null;
+        };
+
+        var swapchain_images: [MAX_SWAPCHAIN_IMAGES]c.VkImage = .{null} ** MAX_SWAPCHAIN_IMAGES;
+        var image_count: u32 = 0;
+        var image_available_semaphore: c.VkSemaphore = null;
+        var render_finished_semaphore: c.VkSemaphore = null;
+
+        if (swapchain != null) {
+            _ = c.vkGetSwapchainImagesKHR(device, swapchain, &image_count, null);
+            if (image_count > MAX_SWAPCHAIN_IMAGES) {
+                std.debug.print("[Z-GRAPHICS] createSurface: swapchain reported {d} images, limit is {d}\n", .{ image_count, MAX_SWAPCHAIN_IMAGES });
+                image_count = MAX_SWAPCHAIN_IMAGES;
+            }
+            _ = c.vkGetSwapchainImagesKHR(device, swapchain, &image_count, @ptrCast(&swapchain_images));
+
+            // Swapchain images are only blit destinations now, so no image views
+            // or framebuffers are needed for them.
+            const sema_info = std.mem.zeroInit(c.VkSemaphoreCreateInfo, .{ .sType = 9 });
+            _ = c.vkCreateSemaphore(device, &sema_info, null, &image_available_semaphore);
+            _ = c.vkCreateSemaphore(device, &sema_info, null, &render_finished_semaphore);
+        }
+
+        var drm_modifier: u64 = c.DRM_FORMAT_MOD_LINEAR;
+        if (drm_modifier_enabled) {
+            const pfnGetImageDrmModifierProps = @as(?c.PFN_vkGetImageDrmFormatModifierPropertiesEXT, @ptrCast(@alignCast(c.vkGetDeviceProcAddr(device, "vkGetImageDrmFormatModifierPropertiesEXT"))));
+            if (pfnGetImageDrmModifierProps) |getProps| {
+                var mod_props = std.mem.zeroInit(c.VkImageDrmFormatModifierPropertiesEXT, .{
+                    .sType = c.VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_PROPERTIES_EXT,
+                });
+                if (getProps(device, image, &mod_props) == c.VK_SUCCESS) {
+                    drm_modifier = mod_props.drmFormatModifier;
+                }
+            }
+        }
+
+        surface_obj.* = .{
+            .instance = instance,
+            .physical_device = physical_device,
+            .device = device,
+            .graphics_queue = graphics_queue,
+            .queue_family = graphics_family.?,
+            .surface = surface,
+            .image = image,
+            .image_memory = image_memory,
+            .image_view = image_view,
+            .render_pass = render_pass,
+            .framebuffer = framebuffer,
+            .fence = fence,
+            .swapchain = swapchain,
+            .swapchain_images = swapchain_images,
+            .swapchain_format = swapchain_format,
+            .swapchain_color_space = swapchain_color_space,
+            .image_available_semaphore = @ptrCast(image_available_semaphore),
+            .render_finished_semaphore = @ptrCast(render_finished_semaphore),
+            .image_count = image_count,
+            .image_index = 0,
+            .external_memory_enabled = external_memory_enabled,
+            .dmabuf_enabled = dmabuf_enabled,
+            .export_handle_type = export_handle_type,
+            .drm_modifier_enabled = drm_modifier_enabled,
+            .drm_modifier = drm_modifier,
+            .format = c.VK_FORMAT_R8G8B8A8_UNORM,
+            .ycbcr_enabled = ycbcr_enabled,
+            .window = window,
+            .width = surface_width,
+            .height = surface_height,
+            .descriptor_pool = descriptor_pool,
+            .render_pool = render_pool,
+            .render_cmd = render_cmd,
+            .transfer_pool = transfer_pool,
+            .transfer_cmd = transfer_cmd,
+            .current_cmd = .{ .cmd = null, .pool = null, .surface = undefined, .render_pass_began = false },
+            .msaa_samples = surface_msaa_samples,
+            .msaa_color_image = msaa_color_image,
+            .msaa_color_memory = msaa_color_memory,
+            .msaa_color_view = msaa_color_view,
+            .msaa_depth_image = msaa_depth_image,
+            .msaa_depth_memory = msaa_depth_memory,
+            .msaa_depth_view = msaa_depth_view,
+        };
+        surface_obj.current_cmd.surface = surface_obj;
+
+        break :blk surface_obj;
+    };
+}
+
+pub fn destroySurface(surface: *VulkanSurface) void {
+    if (builtin.os.tag != .linux) return;
+    const remaining_children = surface.live_children.load(.acquire);
+    if (remaining_children != 0) {
+        std.debug.print("[Z-GRAPHICS] ERROR: destroySurface called with {d} live child objects; caller must destroy all child resources before destroying the surface\n", .{remaining_children});
+    }
+    // Nothing may still be in flight when objects are destroyed.
+    if (surface.device != null) _ = c.vkDeviceWaitIdle(surface.device);
+    if (surface.swapchain != null) {
+        c.vkDestroySemaphore(surface.device, @ptrCast(surface.image_available_semaphore), null);
+        c.vkDestroySemaphore(surface.device, @ptrCast(surface.render_finished_semaphore), null);
+        c.vkDestroySwapchainKHR(surface.device, surface.swapchain, null);
+    }
+    if (surface.msaa_depth_view != null) c.vkDestroyImageView(surface.device, surface.msaa_depth_view, null);
+    if (surface.msaa_depth_image != null) c.vkDestroyImage(surface.device, surface.msaa_depth_image, null);
+    if (surface.msaa_depth_memory != null) c.vkFreeMemory(surface.device, surface.msaa_depth_memory, null);
+    if (surface.msaa_color_view != null) c.vkDestroyImageView(surface.device, surface.msaa_color_view, null);
+    if (surface.msaa_color_image != null) c.vkDestroyImage(surface.device, surface.msaa_color_image, null);
+    if (surface.msaa_color_memory != null) c.vkFreeMemory(surface.device, surface.msaa_color_memory, null);
+    if (surface.framebuffer != null) c.vkDestroyFramebuffer(surface.device, surface.framebuffer, null);
+    if (surface.render_pass != null) c.vkDestroyRenderPass(surface.device, surface.render_pass, null);
+    if (surface.image_view != null) c.vkDestroyImageView(surface.device, surface.image_view, null);
+    if (surface.image != null) c.vkDestroyImage(surface.device, surface.image, null);
+    if (surface.image_memory != null) c.vkFreeMemory(surface.device, surface.image_memory, null);
+    if (surface.fence != null) c.vkDestroyFence(surface.device, surface.fence, null);
+    if (surface.render_pool != null) c.vkDestroyCommandPool(surface.device, surface.render_pool, null);
+    if (surface.transfer_pool != null) c.vkDestroyCommandPool(surface.device, surface.transfer_pool, null);
+    if (surface.descriptor_pool != null) c.vkDestroyDescriptorPool(surface.device, surface.descriptor_pool, null);
+    if (surface.descriptor_set_layout != null) c.vkDestroyDescriptorSetLayout(surface.device, surface.descriptor_set_layout, null);
+    if (surface.surface != null) {
+        c.vkDestroySurfaceKHR(surface.instance, surface.surface, null);
+        surface.surface = null;
+    }
+    if (surface.device != null) c.vkDestroyDevice(surface.device, null);
+    if (surface.instance != null) c.vkDestroyInstance(surface.instance, null);
+    // `surface.window` is owned by the caller and must be destroyed separately via ZG_DestroyWindow.
+    std.heap.page_allocator.destroy(surface);
+}
+
+pub fn swapBuffers(surface: *VulkanSurface) void {
+    if (builtin.os.tag != .linux) return;
+    if (surface.swapchain != null) {
+        const wait_semaphore = surface.render_finished_semaphore;
+        var present_info = std.mem.zeroInit(c.VkPresentInfoKHR, .{
+            .sType = c.VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+            .swapchainCount = 1,
+            .pSwapchains = @as([*]const c.VkSwapchainKHR, @ptrCast(&surface.swapchain)),
+            .pImageIndices = @as([*]const u32, @ptrCast(&surface.image_index)),
+        });
+        if (surface.swapchain != null) {
+            present_info.waitSemaphoreCount = 1;
+            present_info.pWaitSemaphores = @as(?*const anyopaque, @ptrCast(&wait_semaphore));
+        }
+        const present_result = c.vkQueuePresentKHR(surface.graphics_queue, &present_info);
+        if (present_result == 1000001003 or present_result == -1000001000) { // VK_SUBOPTIMAL_KHR or VK_ERROR_OUT_OF_DATE_KHR
+            _ = recreateSwapchain(surface, surface.width, surface.height);
+        }
+    }
+    platform.dispatchEvents(surface.window);
+}
+
+pub fn present(surface: *VulkanSurface) void {
+    swapBuffers(surface);
+}
+
+pub fn recreateSwapchain(surface: *VulkanSurface, new_width: u32, new_height: u32) bool {
+    if (builtin.os.tag != .linux) return false;
+    if (surface.device == null or surface.swapchain == null) return false;
+
+    // Everything below destroys objects that may still be referenced by
+    // in-flight command buffers, so drain the device first.
+    _ = c.vkDeviceWaitIdle(surface.device);
+
+    var surface_caps: c.VkSurfaceCapabilitiesKHR = undefined;
+    if (c.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(surface.physical_device, surface.surface, &surface_caps) != c.VK_SUCCESS) return false;
+
+    var width = new_width;
+    var height = new_height;
+    if (surface_caps.currentExtent.width != std.math.maxInt(u32)) {
+        width = surface_caps.currentExtent.width;
+        height = surface_caps.currentExtent.height;
+    }
+    width = @max(surface_caps.minImageExtent.width, @min(surface_caps.maxImageExtent.width, width));
+    height = @max(surface_caps.minImageExtent.height, @min(surface_caps.maxImageExtent.height, height));
+
+    // Re-negotiate everything the driver may have changed, instead of assuming
+    // the old format/color space/count are still valid.
+    const format_choice = chooseSurfaceFormat(surface.physical_device, surface.surface) orelse {
+        std.debug.print("[Z-GRAPHICS] recreateSwapchain: could not negotiate a surface format\n", .{});
+        return false;
+    };
+    const image_count_request = chooseSwapchainImageCount(surface_caps) orelse {
+        std.debug.print("[Z-GRAPHICS] recreateSwapchain: unsupported minImageCount={d}\n", .{surface_caps.minImageCount});
+        return false;
+    };
+    if (surface_caps.supportedUsageFlags & c.VK_IMAGE_USAGE_TRANSFER_DST_BIT == 0) {
+        std.debug.print("[Z-GRAPHICS] recreateSwapchain: TRANSFER_DST no longer supported\n", .{});
+        return false;
+    }
+
+    const old_swapchain = surface.swapchain;
+
+    const swapchain_info = std.mem.zeroInit(c.VkSwapchainCreateInfoKHR, .{
+        .sType = 1000001000,
+        .surface = surface.surface,
+        .minImageCount = image_count_request,
+        .imageFormat = format_choice.format,
+        .imageColorSpace = format_choice.color_space,
+        .imageExtent = .{ .width = width, .height = height },
+        .imageArrayLayers = 1,
+        .imageUsage = c.VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+        .imageSharingMode = c.VK_SHARING_MODE_EXCLUSIVE,
+        .preTransform = surface_caps.currentTransform,
+        .compositeAlpha = chooseCompositeAlpha(surface_caps.supportedCompositeAlpha),
+        .presentMode = surface.present_mode,
+        .clipped = 1,
+        .oldSwapchain = old_swapchain,
+    });
+
+    var new_swapchain: c.VkSwapchainKHR = null;
+    if (c.vkCreateSwapchainKHR(surface.device, &swapchain_info, null, &new_swapchain) != c.VK_SUCCESS) {
+        std.debug.print("[Z-GRAPHICS] recreateSwapchain: vkCreateSwapchainKHR failed\n", .{});
+        return false;
+    }
+
+    c.vkDestroySwapchainKHR(surface.device, old_swapchain, null);
+
+    surface.swapchain = new_swapchain;
+    surface.swapchain_format = format_choice.format;
+    surface.swapchain_color_space = format_choice.color_space;
+    surface.swapchain_images = .{null} ** MAX_SWAPCHAIN_IMAGES;
+
+    var new_image_count: u32 = 0;
+    _ = c.vkGetSwapchainImagesKHR(surface.device, new_swapchain, &new_image_count, null);
+    if (new_image_count > MAX_SWAPCHAIN_IMAGES) {
+        std.debug.print("[Z-GRAPHICS] recreateSwapchain: {d} images exceeds limit {d}\n", .{ new_image_count, MAX_SWAPCHAIN_IMAGES });
+        new_image_count = MAX_SWAPCHAIN_IMAGES;
+    }
+    _ = c.vkGetSwapchainImagesKHR(surface.device, new_swapchain, &new_image_count, @ptrCast(&surface.swapchain_images));
+    surface.image_count = new_image_count;
+    surface.image_index = 0;
+
+    // The render target follows the window size; recreate it and everything
+    // that references it. The render pass is size independent unless MSAA
+    // falls back to 1x.
+    var drm_modifier_enabled = surface.drm_modifier_enabled;
+    const new_offscreen = createOffscreenImage(
+        surface.instance,
+        surface.physical_device,
+        surface.device,
+        width,
+        height,
+        surface.external_memory_enabled,
+        surface.dmabuf_enabled,
+        surface.export_handle_type,
+        &drm_modifier_enabled,
+    );
+    if (new_offscreen) |offscreen| {
+        var old_offscreen = OffscreenImage{ .image = surface.image, .memory = surface.image_memory, .view = surface.image_view };
+        if (surface.framebuffer != null) c.vkDestroyFramebuffer(surface.device, surface.framebuffer, null);
+        destroyOffscreenImage(surface.device, &old_offscreen);
+
+        surface.image = offscreen.image;
+        surface.image_memory = offscreen.memory;
+        surface.image_view = offscreen.view;
+        surface.drm_modifier_enabled = drm_modifier_enabled;
+
+        var old_msaa = MsaaTargets{
+            .color_image = surface.msaa_color_image,
+            .color_memory = surface.msaa_color_memory,
+            .color_view = surface.msaa_color_view,
+            .depth_image = surface.msaa_depth_image,
+            .depth_memory = surface.msaa_depth_memory,
+            .depth_view = surface.msaa_depth_view,
+        };
+        destroyMsaaTargets(surface.device, &old_msaa);
+        surface.msaa_color_image = null;
+        surface.msaa_color_memory = null;
+        surface.msaa_color_view = null;
+        surface.msaa_depth_image = null;
+        surface.msaa_depth_memory = null;
+        surface.msaa_depth_view = null;
+
+        if (surface.msaa_samples > 1) {
+            var msaa = createMsaaTargets(surface.physical_device, surface.device, width, height, surface.msaa_samples);
+            if (msaa.color_view == null or msaa.depth_view == null) {
+                destroyMsaaTargets(surface.device, &msaa);
+                const fallback_rp = createMainRenderPass(surface.device, 1);
+                if (fallback_rp != null) {
+                    if (surface.render_pass != null) c.vkDestroyRenderPass(surface.device, surface.render_pass, null);
+                    surface.render_pass = fallback_rp;
+                }
+                surface.msaa_samples = 1;
+            } else {
+                surface.msaa_color_image = msaa.color_image;
+                surface.msaa_color_memory = msaa.color_memory;
+                surface.msaa_color_view = msaa.color_view;
+                surface.msaa_depth_image = msaa.depth_image;
+                surface.msaa_depth_memory = msaa.depth_memory;
+                surface.msaa_depth_view = msaa.depth_view;
+            }
+        }
+
+        surface.framebuffer = createOffscreenFramebuffer(
+            surface.device,
+            surface.render_pass,
+            surface.image_view,
+            width,
+            height,
+            surface.msaa_color_view,
+            surface.msaa_depth_view,
+        );
+
+        surface.width = width;
+        surface.height = height;
+        if (surface.framebuffer == null) {
+            std.debug.print("[Z-GRAPHICS] recreateSwapchain: could not recreate the offscreen framebuffer\n", .{});
+            return false;
+        }
+    } else {
+        std.debug.print("[Z-GRAPHICS] recreateSwapchain: could not recreate the offscreen render target\n", .{});
+        return false;
+    }
+
+    std.debug.print("[Z-GRAPHICS] recreateSwapchain: {}x{} image_count={}\n", .{ width, height, new_image_count });
+    return true;
+}
+
+pub fn setMSAA(surface: *VulkanSurface, samples: u32) bool {
+    if (builtin.os.tag != .linux) return false;
+    if (surface.device == null) return false;
+
+    const clamped: u32 = switch (samples) {
+        2 => 2,
+        4 => 4,
+        8 => 8,
+        else => 1,
+    };
+    if (clamped == surface.msaa_samples) return true;
+
+    _ = c.vkDeviceWaitIdle(surface.device);
+
+    var new_msaa = MsaaTargets{};
+    if (clamped > 1) {
+        new_msaa = createMsaaTargets(surface.physical_device, surface.device, surface.width, surface.height, clamped);
+        if (new_msaa.color_view == null or new_msaa.depth_view == null) {
+            destroyMsaaTargets(surface.device, &new_msaa);
+            return false;
+        }
+    }
+
+    const new_render_pass = createMainRenderPass(surface.device, clamped);
+    if (new_render_pass == null) {
+        destroyMsaaTargets(surface.device, &new_msaa);
+        return false;
+    }
+
+    const new_framebuffer = createOffscreenFramebuffer(
+        surface.device,
+        new_render_pass,
+        surface.image_view,
+        surface.width,
+        surface.height,
+        new_msaa.color_view,
+        new_msaa.depth_view,
+    );
+    if (new_framebuffer == null) {
+        c.vkDestroyRenderPass(surface.device, new_render_pass, null);
+        destroyMsaaTargets(surface.device, &new_msaa);
+        return false;
+    }
+
+    if (surface.framebuffer != null) c.vkDestroyFramebuffer(surface.device, surface.framebuffer, null);
+    if (surface.render_pass != null) c.vkDestroyRenderPass(surface.device, surface.render_pass, null);
+    var old_msaa = MsaaTargets{
+        .color_image = surface.msaa_color_image,
+        .color_memory = surface.msaa_color_memory,
+        .color_view = surface.msaa_color_view,
+        .depth_image = surface.msaa_depth_image,
+        .depth_memory = surface.msaa_depth_memory,
+        .depth_view = surface.msaa_depth_view,
+    };
+    destroyMsaaTargets(surface.device, &old_msaa);
+
+    surface.msaa_samples = clamped;
+    surface.render_pass = new_render_pass;
+    surface.framebuffer = new_framebuffer;
+    surface.msaa_color_image = new_msaa.color_image;
+    surface.msaa_color_memory = new_msaa.color_memory;
+    surface.msaa_color_view = new_msaa.color_view;
+    surface.msaa_depth_image = new_msaa.depth_image;
+    surface.msaa_depth_memory = new_msaa.depth_memory;
+    surface.msaa_depth_view = new_msaa.depth_view;
+
+    if (surface.swapchain != null) {
+        return recreateSwapchain(surface, surface.width, surface.height);
+    }
+    return true;
+}
+
+pub fn setPresentMode(surface: *VulkanSurface, mode: u32) void {
+    if (builtin.os.tag != .linux) return;
+    surface.present_mode = mode;
+    _ = recreateSwapchain(surface, surface.width, surface.height);
+}
+
+pub fn getSupportedPresentModes(surface: *VulkanSurface, modes: []u32) u32 {
+    if (builtin.os.tag != .linux) return 0;
+    var mode_count: u32 = 0;
+    _ = c.vkGetPhysicalDeviceSurfacePresentModesKHR(surface.physical_device, surface.surface, &mode_count, null);
+    if (mode_count == 0) return 0;
+    var fill_count = @min(mode_count, @as(u32, @intCast(modes.len)));
+    _ = c.vkGetPhysicalDeviceSurfacePresentModesKHR(surface.physical_device, surface.surface, &fill_count, @ptrCast(modes.ptr));
+    return fill_count;
+}
+
+pub fn exportSurfaceFD(surface: *VulkanSurface) i32 {
+    if (builtin.os.tag != .linux) return -1;
+    if (!surface.external_memory_enabled) {
+        std.debug.print("[Z-GRAPHICS] exportSurfaceFD: external memory not enabled\n", .{});
+        return -1;
+    }
+    if (surface.device == null or surface.image_memory == null) {
+        std.debug.print("[Z-GRAPHICS] exportSurfaceFD: device or image_memory is null\n", .{});
+        return -1;
+    }
+    waitFenceIfPending(surface);
+
+    const pfnGetMemoryFdKHR = @as(?c.PFN_vkGetMemoryFdKHR, @ptrCast(@alignCast(c.vkGetDeviceProcAddr(surface.device, "vkGetMemoryFdKHR"))));
+    const getFd = pfnGetMemoryFdKHR orelse {
+        std.debug.print("[Z-GRAPHICS] exportSurfaceFD: vkGetMemoryFdKHR not found\n", .{});
+        return -1;
+    };
+
+    var fd: i32 = -1;
+    const get_fd_info = c.VkMemoryGetFdInfoKHR{
+        .sType = c.VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR,
+        .pNext = null,
+        .memory = surface.image_memory,
+        .handleType = surface.export_handle_type,
+    };
+    const result = getFd(surface.device, &get_fd_info, &fd);
+    if (result != c.VK_SUCCESS or fd < 0) {
+        std.debug.print("[Z-GRAPHICS] exportSurfaceFD: vkGetMemoryFdKHR failed result={d} handleType=0x{x}\n", .{ result, surface.export_handle_type });
+        return -1;
+    }
+
+    // The returned descriptor is owned by the caller, who must close() it.
+    std.debug.print("[Z-GRAPHICS] exportSurfaceFD: exported fd={d} handleType=0x{x}\n", .{ fd, surface.export_handle_type });
+    return fd;
+}
+
+pub fn exportSurfaceDMABuf(surface: *VulkanSurface, info: *zgraphics.ZawraGraphicsDMABufInfo) bool {
+    if (builtin.os.tag != .linux) return false;
+    if (!surface.dmabuf_enabled) {
+        std.debug.print("[Z-GRAPHICS] exportSurfaceDMABuf: dma-buf export not supported by this device\n", .{});
+        return false;
+    }
+    if (surface.device == null or surface.image == null or surface.image_memory == null) {
+        std.debug.print("[Z-GRAPHICS] exportSurfaceDMABuf: device, image, or image_memory is null\n", .{});
+        return false;
+    }
+
+    // Only block when work is actually pending; the fence is normally already
+    // signaled because every submit path waits.
+    waitFenceIfPending(surface);
+
+    const pfnGetMemoryFdKHR = @as(?c.PFN_vkGetMemoryFdKHR, @ptrCast(@alignCast(c.vkGetDeviceProcAddr(surface.device, "vkGetMemoryFdKHR"))));
+    const getFd = pfnGetMemoryFdKHR orelse {
+        std.debug.print("[Z-GRAPHICS] exportSurfaceDMABuf: vkGetMemoryFdKHR not found\n", .{});
+        return false;
+    };
+
+    var fd: i32 = -1;
+    const get_fd_info = c.VkMemoryGetFdInfoKHR{
+        .sType = c.VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR,
+        .pNext = null,
+        .memory = surface.image_memory,
+        .handleType = surface.export_handle_type,
+    };
+    const result = getFd(surface.device, &get_fd_info, &fd);
+    if (result != c.VK_SUCCESS or fd < 0) {
+        std.debug.print("[Z-GRAPHICS] exportSurfaceDMABuf: vkGetMemoryFdKHR failed result={d} handleType=0x{x}\n", .{ result, surface.export_handle_type });
+        return false;
+    }
+
+    // A DRM-format-modifier image may only be queried with a memory-plane
+    // aspect (VUID-vkGetImageSubresourceLayout-format-08886); a linear image
+    // uses the color aspect.
+    const aspect: u32 = if (surface.drm_modifier_enabled)
+        c.VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT
+    else
+        c.VK_IMAGE_ASPECT_COLOR_BIT;
+    const subresource = c.VkImageSubresource{ .aspectMask = aspect, .mipLevel = 0, .arrayLayer = 0 };
+
+    var layout = std.mem.zeroInit(c.VkSubresourceLayout, .{});
+    c.vkGetImageSubresourceLayout(surface.device, surface.image, &subresource, &layout);
+    if (layout.rowPitch == 0) {
+        std.debug.print("[Z-GRAPHICS] exportSurfaceDMABuf: unusable subresource layout (rowPitch=0)\n", .{});
+        _ = std.c.close(fd);
+        return false;
+    }
+    if (layout.rowPitch > std.math.maxInt(u32) or layout.offset > std.math.maxInt(u32)) {
+        std.debug.print("[Z-GRAPHICS] exportSurfaceDMABuf: layout does not fit in u32 (rowPitch={d}, offset={d})\n", .{ layout.rowPitch, layout.offset });
+        _ = std.c.close(fd);
+        return false;
+    }
+
+    // DRM FourCC byte order:
+    // VK_FORMAT_R8G8B8A8_UNORM -> DRM_FORMAT_ABGR8888
+    // VK_FORMAT_B8G8R8A8_UNORM -> DRM_FORMAT_ARGB8888
+    const drm_format: u32 = switch (surface.format) {
+        c.VK_FORMAT_B8G8R8A8_UNORM => c.DRM_FORMAT_ARGB8888,
+        else => c.DRM_FORMAT_ABGR8888,
+    };
+
+    info.* = .{
+        .fd = fd,
+        .width = surface.width,
+        .height = surface.height,
+        .stride = @intCast(layout.rowPitch),
+        .offset = @intCast(layout.offset),
+        .drm_format = drm_format,
+        .drm_modifier = if (surface.drm_modifier_enabled) surface.drm_modifier else c.DRM_FORMAT_MOD_LINEAR,
+    };
+
+    std.debug.print("[Z-GRAPHICS] exportSurfaceDMABuf: exported fd={d} {}x{} stride={d} offset={d} format=0x{x} modifier=0x{x}\n", .{
+        fd, surface.width, surface.height, info.stride, info.offset, drm_format, info.drm_modifier,
+    });
+    return true;
+}
