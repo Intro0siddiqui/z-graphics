@@ -682,14 +682,20 @@ pub export fn ZG_SetVSync(handle: ZawraGraphicsHandle, enabled: bool) void {
     }
 }
 
-pub export fn ZG_RecreateSwapchain(handle: ZawraGraphicsHandle, width: u32, height: u32) void {
+pub fn recreateSwapchainChecked(handle: ZawraGraphicsHandle, width: u32, height: u32) bool {
     if (builtin.os.tag == .linux) {
         const surface: *vulkan.VulkanSurface = @ptrCast(@alignCast(handle));
-        _ = vulkan.recreateSwapchain(surface, width, height);
+        return vulkan.recreateSwapchain(surface, width, height);
     } else if (builtin.os.tag == .macos) {
         const surface: *macos_metal.MetalSurface = @ptrCast(@alignCast(handle));
         macos_metal.recreateSwapchain(surface, width, height);
+        return true;
     }
+    return false;
+}
+
+pub export fn ZG_RecreateSwapchain(handle: ZawraGraphicsHandle, width: u32, height: u32) void {
+    _ = recreateSwapchainChecked(handle, width, height);
 }
 
 pub export fn ZG_SetMSAA(handle: ZawraGraphicsHandle, samples: u32) bool {

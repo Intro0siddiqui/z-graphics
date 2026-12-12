@@ -86,10 +86,14 @@ pub fn resize(state: *CompositorState, new_width: u32, new_height: u32) bool {
     const is_windowed = if (builtin.os.tag == .linux) blk: {
         const vk_surface: *const zg.ZawraGraphicsSurface = @ptrCast(@alignCast(old_surface));
         break :blk vk_surface.window != null and vk_surface.swapchain != null;
-    } else false;
+    } else if (builtin.os.tag == .macos) true else false;
 
     if (is_windowed) {
-        zg.ZG_RecreateSwapchain(old_surface, new_width, new_height);
+        if (builtin.os.tag == .linux) {
+            if (!zg.recreateSwapchainChecked(old_surface, new_width, new_height)) return false;
+        } else {
+            zg.ZG_RecreateSwapchain(old_surface, new_width, new_height);
+        }
         state.width = new_width;
         state.height = new_height;
         return true;
