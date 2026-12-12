@@ -983,12 +983,17 @@ fn testMSAA(surface: zgraphics.ZawraGraphicsHandle) void {
     }
     std.debug.print("testMSAA: frame with MSAA=1 OK\n", .{});
 
-    // Enable 4x MSAA
+    // Enable 4x MSAA and recreate pipeline to match the new MSAA render pass
     if (!zgraphics.ZG_SetMSAA(surface, 4)) {
         std.debug.print("testMSAA: FAIL - ZG_SetMSAA(4) returned false\n", .{});
         return;
     }
-    if (!renderFullFrame(surface, pipeline, texture)) {
+    const msaa_pipeline = zgraphics.ZG_CreatePipeline(surface, &pipeline_desc) orelse {
+        std.debug.print("testMSAA: FAIL - MSAA=4 pipeline creation failed\n", .{});
+        return;
+    };
+    defer zgraphics.ZG_DestroyPipeline(surface, msaa_pipeline);
+    if (!renderFullFrame(surface, msaa_pipeline, texture)) {
         std.debug.print("testMSAA: FAIL - MSAA=4 frame failed\n", .{});
         return;
     }
