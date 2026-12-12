@@ -688,6 +688,7 @@ pub const Renderbuffer = struct {
 
 pub const Framebuffer = struct {
     framebuffer: c.VkFramebuffer,
+    render_pass: c.VkRenderPass = null,
     color_attachment: ?*VulkanTexture,
     depth_stencil_attachment: ?*Renderbuffer,
     width: u32,

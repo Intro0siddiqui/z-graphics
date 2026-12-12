@@ -816,10 +816,12 @@ pub fn recreateSwapchain(surface: *VulkanSurface, new_width: u32, new_height: u3
             if (msaa.color_view == null or msaa.depth_view == null) {
                 destroyMsaaTargets(surface.device, &msaa);
                 const fallback_rp = createMainRenderPass(surface.device, 1);
-                if (fallback_rp != null) {
-                    if (surface.render_pass != null) c.vkDestroyRenderPass(surface.device, surface.render_pass, null);
-                    surface.render_pass = fallback_rp;
+                if (fallback_rp == null) {
+                    std.debug.print("[Z-GRAPHICS] recreateSwapchain: fallback 1x render pass creation failed\n", .{});
+                    return false;
                 }
+                if (surface.render_pass != null) c.vkDestroyRenderPass(surface.device, surface.render_pass, null);
+                surface.render_pass = fallback_rp;
                 surface.msaa_samples = 1;
             } else {
                 surface.msaa_color_image = msaa.color_image;
@@ -860,29 +862,49 @@ pub fn setMSAA(surface: *VulkanSurface, samples: u32) bool {
     if (builtin.os.tag != .linux) return false;
     if (surface.device == null) return false;
 
-    const clamped: u32 = switch (samples) {
+    const requested: u32 = switch (samples) {
         2 => 2,
         4 => 4,
         8 => 8,
         else => 1,
     };
+    const max_supported = getMaxMSAASamples(surface.physical_device);
+    const clamped: u32 = @min(requested, max_supported);
     if (clamped == surface.msaa_samples) return true;
 
     _ = c.vkDeviceWaitIdle(surface.device);
+
+    const new_render_pass = createMainRenderPass(surface.device, clamped);
+    if (new_render_pass == null) {
+        return false;
+    }
+
+    if (surface.swapchain != null) {
+        const old_rp = surface.render_pass;
+        const old_samples = surface.msaa_samples;
+        surface.render_pass = new_render_pass;
+        surface.msaa_samples = clamped;
+        if (!recreateSwapchain(surface, surface.width, surface.height)) {
+            const current_rp = surface.render_pass;
+            surface.render_pass = old_rp;
+            surface.msaa_samples = old_samples;
+            if (current_rp != null and current_rp != old_rp) {
+                c.vkDestroyRenderPass(surface.device, current_rp, null);
+            }
+            return false;
+        }
+        if (old_rp != null) c.vkDestroyRenderPass(surface.device, old_rp, null);
+        return true;
+    }
 
     var new_msaa = MsaaTargets{};
     if (clamped > 1) {
         new_msaa = createMsaaTargets(surface.physical_device, surface.device, surface.width, surface.height, clamped);
         if (new_msaa.color_view == null or new_msaa.depth_view == null) {
             destroyMsaaTargets(surface.device, &new_msaa);
+            c.vkDestroyRenderPass(surface.device, new_render_pass, null);
             return false;
         }
-    }
-
-    const new_render_pass = createMainRenderPass(surface.device, clamped);
-    if (new_render_pass == null) {
-        destroyMsaaTargets(surface.device, &new_msaa);
-        return false;
     }
 
     const new_framebuffer = createOffscreenFramebuffer(
@@ -921,10 +943,6 @@ pub fn setMSAA(surface: *VulkanSurface, samples: u32) bool {
     surface.msaa_depth_image = new_msaa.depth_image;
     surface.msaa_depth_memory = new_msaa.depth_memory;
     surface.msaa_depth_view = new_msaa.depth_view;
-
-    if (surface.swapchain != null) {
-        return recreateSwapchain(surface, surface.width, surface.height);
-    }
     return true;
 }
 

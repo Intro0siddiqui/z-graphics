@@ -89,6 +89,70 @@ pub fn destroyRenderbuffer(surface: *VulkanSurface, renderbuffer: *Renderbuffer)
     surface.releaseChild();
 }
 
+fn createOffscreenRenderPass(
+    device: c.VkDevice,
+    color_attachment: ?*VulkanTexture,
+    depth_stencil_attachment: ?*Renderbuffer,
+) c.VkRenderPass {
+    var attachments: [2]c.VkAttachmentDescription = undefined;
+    var count: u32 = 0;
+    var color_ref: c.VkAttachmentReference = undefined;
+    var has_color = false;
+    var depth_ref: c.VkAttachmentReference = undefined;
+    var has_depth = false;
+
+    if (color_attachment != null) {
+        attachments[count] = .{
+            .flags = 0,
+            .format = c.VK_FORMAT_R8G8B8A8_UNORM,
+            .samples = c.VK_SAMPLE_COUNT_1_BIT,
+            .loadOp = c.VK_ATTACHMENT_LOAD_OP_CLEAR,
+            .storeOp = c.VK_ATTACHMENT_STORE_OP_STORE,
+            .stencilLoadOp = c.VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+            .stencilStoreOp = c.VK_ATTACHMENT_STORE_OP_DONT_CARE,
+            .initialLayout = c.VK_IMAGE_LAYOUT_UNDEFINED,
+            .finalLayout = c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        };
+        color_ref = .{ .attachment = count, .layout = c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
+        has_color = true;
+        count += 1;
+    }
+    if (depth_stencil_attachment) |rb| {
+        attachments[count] = .{
+            .flags = 0,
+            .format = if (rb.format != 0) rb.format else c.VK_FORMAT_D24_UNORM_S8_UINT,
+            .samples = c.VK_SAMPLE_COUNT_1_BIT,
+            .loadOp = c.VK_ATTACHMENT_LOAD_OP_CLEAR,
+            .storeOp = c.VK_ATTACHMENT_STORE_OP_STORE,
+            .stencilLoadOp = c.VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+            .stencilStoreOp = c.VK_ATTACHMENT_STORE_OP_DONT_CARE,
+            .initialLayout = c.VK_IMAGE_LAYOUT_UNDEFINED,
+            .finalLayout = c.VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+        };
+        depth_ref = .{ .attachment = count, .layout = c.VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
+        has_depth = true;
+        count += 1;
+    }
+    if (count == 0) return null;
+
+    var subpass = std.mem.zeroInit(c.VkSubpassDescription, .{
+        .pipelineBindPoint = c.VK_PIPELINE_BIND_POINT_GRAPHICS,
+        .colorAttachmentCount = if (has_color) @as(u32, 1) else @as(u32, 0),
+        .pColorAttachments = if (has_color) @as([*]const c.VkAttachmentReference, @ptrCast(&color_ref)) else null,
+        .pDepthStencilAttachment = if (has_depth) &depth_ref else null,
+    });
+    const rp_info = std.mem.zeroInit(c.VkRenderPassCreateInfo, .{
+        .sType = c.VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
+        .attachmentCount = count,
+        .pAttachments = @as([*]const c.VkAttachmentDescription, @ptrCast(&attachments)),
+        .subpassCount = 1,
+        .pSubpasses = @as([*]const c.VkSubpassDescription, @ptrCast(&subpass)),
+    });
+    var rp: c.VkRenderPass = null;
+    if (c.vkCreateRenderPass(device, &rp_info, null, &rp) != c.VK_SUCCESS) return null;
+    return rp;
+}
+
 // --- Framebuffer ---
 
 pub fn createFramebuffer(surface: *VulkanSurface, color_texture: ?*VulkanTexture, width: u32, height: u32, depth_stencil_rb: ?*Renderbuffer) ?*Framebuffer {
@@ -111,9 +175,14 @@ pub fn createFramebuffer(surface: *VulkanSurface, color_texture: ?*VulkanTexture
         return null;
     }
 
+    const fb_render_pass = createOffscreenRenderPass(surface.device, color_texture, depth_stencil_rb) orelse {
+        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] createFramebuffer: createOffscreenRenderPass failed\n", .{});
+        return null;
+    };
+
     const fb_info = std.mem.zeroInit(c.VkFramebufferCreateInfo, .{
         .sType = c.VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
-        .renderPass = surface.render_pass,
+        .renderPass = fb_render_pass,
         .attachmentCount = attachment_count,
         .pAttachments = @as([*]const c.VkImageView, @ptrCast(&attachments)),
         .width = width,
@@ -123,15 +192,17 @@ pub fn createFramebuffer(surface: *VulkanSurface, color_texture: ?*VulkanTexture
 
     var framebuffer: c.VkFramebuffer = null;
     if (c.vkCreateFramebuffer(surface.device, &fb_info, null, &framebuffer) != c.VK_SUCCESS) {
+        c.vkDestroyRenderPass(surface.device, fb_render_pass, null);
         if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] createFramebuffer: vkCreateFramebuffer failed\n", .{});
         return null;
     }
 
     const fb = std.heap.page_allocator.create(Framebuffer) catch {
         c.vkDestroyFramebuffer(surface.device, framebuffer, null);
+        c.vkDestroyRenderPass(surface.device, fb_render_pass, null);
         return null;
     };
-    fb.* = .{ .framebuffer = framebuffer, .color_attachment = color_texture, .depth_stencil_attachment = depth_stencil_rb, .width = width, .height = height };
+    fb.* = .{ .framebuffer = framebuffer, .render_pass = fb_render_pass, .color_attachment = color_texture, .depth_stencil_attachment = depth_stencil_rb, .width = width, .height = height };
 
     if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] createFramebuffer: {}x{} attachments={d}\n", .{ width, height, attachment_count });
     surface.retainChild();
@@ -140,6 +211,7 @@ pub fn createFramebuffer(surface: *VulkanSurface, color_texture: ?*VulkanTexture
 
 pub fn destroyFramebuffer(surface: *VulkanSurface, framebuffer: *Framebuffer) void {
     if (framebuffer.framebuffer != null) c.vkDestroyFramebuffer(surface.device, framebuffer.framebuffer, null);
+    if (framebuffer.render_pass != null) c.vkDestroyRenderPass(surface.device, framebuffer.render_pass, null);
     std.heap.page_allocator.destroy(framebuffer);
     surface.releaseChild();
 }
@@ -151,14 +223,23 @@ pub fn cmdBindFramebuffer(surface: *VulkanSurface, cmd: *VulkanCommandBuffer, fr
         cmd.render_pass_began = false;
     }
 
-    const clear_value: c.VkClearValue = .{ .color = .{ .float32 = .{ 0, 0, 0, 0 } } };
+    var clear_values: [2]c.VkClearValue = undefined;
+    var clear_count: u32 = 0;
+    if (framebuffer.color_attachment != null) {
+        clear_values[clear_count] = .{ .color = .{ .float32 = .{ 0, 0, 0, 0 } } };
+        clear_count += 1;
+    }
+    if (framebuffer.depth_stencil_attachment != null) {
+        clear_values[clear_count] = .{ .depthStencil = .{ .depth = 1.0, .stencil = 0 } };
+        clear_count += 1;
+    }
     const begin_info = std.mem.zeroInit(c.VkRenderPassBeginInfo, .{
         .sType = c.VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
-        .renderPass = surface.render_pass,
+        .renderPass = if (framebuffer.render_pass != null) framebuffer.render_pass else surface.render_pass,
         .framebuffer = framebuffer.framebuffer,
         .renderArea = .{ .offset = .{ .x = 0, .y = 0 }, .extent = .{ .width = framebuffer.width, .height = framebuffer.height } },
-        .clearValueCount = 1,
-        .pClearValues = @as([*]const c.VkClearValue, @ptrCast(&clear_value)),
+        .clearValueCount = clear_count,
+        .pClearValues = @as([*]const c.VkClearValue, @ptrCast(&clear_values)),
     });
     c.vkCmdBeginRenderPass(cmd.cmd, &begin_info, c.VK_SUBPASS_CONTENTS_INLINE);
     cmd.render_pass_began = true;
@@ -178,7 +259,7 @@ pub fn rebuildFramebuffer(
     depth_stencil_attachment: ?*Renderbuffer,
 ) bool {
     if (builtin.os.tag != .linux) return false;
-    if (surface.device == null or surface.render_pass == null) return false;
+    if (surface.device == null) return false;
 
     var attachments: [2]c.VkImageView = undefined;
     var attachment_count: u32 = 0;
@@ -197,9 +278,14 @@ pub fn rebuildFramebuffer(
         return false;
     }
 
+    const new_rp = createOffscreenRenderPass(surface.device, color_attachment, depth_stencil_attachment) orelse {
+        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] rebuildFramebuffer: createOffscreenRenderPass failed\n", .{});
+        return false;
+    };
+
     const fb_info = std.mem.zeroInit(c.VkFramebufferCreateInfo, .{
         .sType = c.VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
-        .renderPass = surface.render_pass,
+        .renderPass = new_rp,
         .attachmentCount = attachment_count,
         .pAttachments = @as([*]const c.VkImageView, @ptrCast(&attachments)),
         .width = framebuffer.width,
@@ -209,16 +295,19 @@ pub fn rebuildFramebuffer(
 
     var new_fb: c.VkFramebuffer = null;
     if (c.vkCreateFramebuffer(surface.device, &fb_info, null, &new_fb) != c.VK_SUCCESS) {
+        c.vkDestroyRenderPass(surface.device, new_rp, null);
         if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] rebuildFramebuffer: vkCreateFramebuffer failed\n", .{});
         return false;
     }
 
-    if (framebuffer.framebuffer != null) {
+    if (framebuffer.framebuffer != null or framebuffer.render_pass != null) {
         _ = c.vkDeviceWaitIdle(surface.device);
-        c.vkDestroyFramebuffer(surface.device, framebuffer.framebuffer, null);
+        if (framebuffer.framebuffer != null) c.vkDestroyFramebuffer(surface.device, framebuffer.framebuffer, null);
+        if (framebuffer.render_pass != null) c.vkDestroyRenderPass(surface.device, framebuffer.render_pass, null);
     }
 
     framebuffer.framebuffer = new_fb;
+    framebuffer.render_pass = new_rp;
     framebuffer.color_attachment = color_attachment;
     framebuffer.depth_stencil_attachment = depth_stencil_attachment;
     return true;
