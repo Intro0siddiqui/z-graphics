@@ -301,6 +301,10 @@ pub fn cmdBindFramebuffer(surface: *VulkanSurface, cmd: *VulkanCommandBuffer, fr
         c.VK_FORMAT_D32_SFLOAT
     else
         0;
+    const active_color_attachment_count: u32 = if (framebuffer.render_pass != null)
+        (if (framebuffer.color_attachment != null) @as(u32, 1) else 0)
+    else
+        1;
     const begin_info = std.mem.zeroInit(c.VkRenderPassBeginInfo, .{
         .sType = c.VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
         .renderPass = active_rp,
@@ -315,6 +319,7 @@ pub fn cmdBindFramebuffer(surface: *VulkanSurface, cmd: *VulkanCommandBuffer, fr
     cmd.active_samples = active_samples;
     cmd.active_color_format = active_color_format;
     cmd.active_depth_format = active_depth_format;
+    cmd.active_color_attachment_count = active_color_attachment_count;
     cmd.has_active_render_pass = true;
 
     const viewport = c.VkViewport{ .x = 0, .y = 0, .width = @floatFromInt(framebuffer.width), .height = @floatFromInt(framebuffer.height), .minDepth = 0, .maxDepth = 1 };

@@ -253,6 +253,7 @@ pub fn beginMRTCommandBuffer(mrt: *MRTSurface) ?*VulkanCommandBuffer {
     mrt.surface.current_cmd.active_samples = 1;
     mrt.surface.current_cmd.active_color_format = c.VK_FORMAT_R8G8B8A8_UNORM;
     mrt.surface.current_cmd.active_depth_format = c.VK_FORMAT_D32_SFLOAT;
+    mrt.surface.current_cmd.active_color_attachment_count = mrt.attachment_count;
     mrt.surface.current_cmd.has_active_render_pass = true;
     return &mrt.surface.current_cmd;
 }
@@ -585,8 +586,8 @@ pub fn createStencilSurface(surface: *VulkanSurface, width: u32, height: u32) ?*
         .magFilter = 1, // VK_FILTER_LINEAR
         .minFilter = 1, // VK_FILTER_LINEAR
         .addressModeU = 1, // VK_SAMPLER_ADDRESS_MODE_REPEAT
-        .addressModeV = 1,
-        .addressModeW = 1,
+        .addressModeV = 1, // VK_SAMPLER_ADDRESS_MODE_REPEAT
+        .addressModeW = 1, // VK_SAMPLER_ADDRESS_MODE_REPEAT
         .anisotropyEnable = 0,
         .unnormalizedCoordinates = 0,
         .compareEnable = 0,
@@ -727,6 +728,7 @@ pub fn beginStencilCommandBuffer(stencil: *StencilSurface) ?*VulkanCommandBuffer
     stencil.surface.current_cmd.active_samples = 1;
     stencil.surface.current_cmd.active_color_format = c.VK_FORMAT_R8G8B8A8_UNORM;
     stencil.surface.current_cmd.active_depth_format = c.VK_FORMAT_D32_SFLOAT_S8_UINT;
+    stencil.surface.current_cmd.active_color_attachment_count = 1;
     stencil.surface.current_cmd.has_active_render_pass = true;
     return &stencil.surface.current_cmd;
 }
@@ -943,6 +945,7 @@ pub fn createStencilPipeline(surface: *VulkanSurface, desc: *const @import("../l
         .msaa_samples = 1,
         .color_format = c.VK_FORMAT_R8G8B8A8_UNORM,
         .depth_format = if (surface.msaa_samples > 1) c.VK_FORMAT_D32_SFLOAT else 0,
+        .color_attachment_count = 1,
         .blend_enable = desc.blend_enable,
         .src_color_blend_factor = desc.src_color_blend_factor,
         .dst_color_blend_factor = desc.dst_color_blend_factor,

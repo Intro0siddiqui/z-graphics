@@ -42,6 +42,7 @@ pub fn beginCommandBuffer(surface: *VulkanSurface) ?*VulkanCommandBuffer {
     surface.current_cmd.has_active_render_pass = false;
     surface.current_cmd.active_render_pass = null;
     surface.current_cmd.active_samples = surface.msaa_samples;
+    surface.current_cmd.active_color_attachment_count = 1;
     surface.current_cmd.pipeline_layout = null;
     surface.current_cmd.current_descriptor_set = null;
     surface.current_cmd.last_descriptor_set = null;
@@ -93,6 +94,7 @@ pub fn cmdClearColor(cmd: *VulkanCommandBuffer, r: f32, g: f32, b: f32, a: f32) 
     cmd.active_samples = surface.msaa_samples;
     cmd.active_color_format = c.VK_FORMAT_R8G8B8A8_UNORM;
     cmd.active_depth_format = if (surface.msaa_samples > 1) c.VK_FORMAT_D32_SFLOAT else 0;
+    cmd.active_color_attachment_count = 1;
     cmd.has_active_render_pass = true;
 
     const viewport = c.VkViewport{ .x = 0, .y = 0, .width = @floatFromInt(surface.width), .height = @floatFromInt(surface.height), .minDepth = 0, .maxDepth = 1 };
@@ -138,6 +140,7 @@ pub fn cmdClearAttachments(cmd: *VulkanCommandBuffer, color: bool, depth: bool, 
         cmd.active_samples = surface.msaa_samples;
         cmd.active_color_format = c.VK_FORMAT_R8G8B8A8_UNORM;
         cmd.active_depth_format = if (surface.msaa_samples > 1) c.VK_FORMAT_D32_SFLOAT else 0;
+        cmd.active_color_attachment_count = 1;
         cmd.has_active_render_pass = true;
 
         const viewport = c.VkViewport{ .x = 0, .y = 0, .width = @floatFromInt(surface.width), .height = @floatFromInt(surface.height), .minDepth = 0, .maxDepth = 1 };
