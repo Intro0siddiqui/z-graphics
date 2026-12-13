@@ -983,7 +983,9 @@ fn testMSAA(surface: zgraphics.ZawraGraphicsHandle) void {
     }
     std.debug.print("testMSAA: frame with MSAA=1 OK\n", .{});
 
-    // Enable 4x MSAA and recreate pipeline to match the new MSAA render pass.
+    // Enable 4x MSAA. The pipeline created above was compiled against the
+    // old (1x) render pass; ZG_CmdBindPipeline must rebuild it lazily for
+    // the new MSAA signature instead of binding an incompatible pipeline.
     // Restore 1x on exit (including early returns) so the shared surface is
     // not left at 4x for subsequent tests.
     defer _ = zgraphics.ZG_SetMSAA(surface, 1);
@@ -991,6 +993,13 @@ fn testMSAA(surface: zgraphics.ZawraGraphicsHandle) void {
         std.debug.print("testMSAA: FAIL - ZG_SetMSAA(4) returned false\n", .{});
         return;
     }
+    if (!renderFullFrame(surface, pipeline, texture)) {
+        std.debug.print("testMSAA: FAIL - pre-MSAA pipeline did not render after ZG_SetMSAA(4) (lazy rebuild)\n", .{});
+        return;
+    }
+    std.debug.print("testMSAA: pre-MSAA pipeline rebuilt lazily for MSAA=4 OK\n", .{});
+
+    // A pipeline created fresh at 4x must of course also work.
     const msaa_pipeline = zgraphics.ZG_CreatePipeline(surface, &pipeline_desc) orelse {
         std.debug.print("testMSAA: FAIL - MSAA=4 pipeline creation failed\n", .{});
         return;

@@ -123,15 +123,16 @@ fn createOffscreenRenderPass(
     var depth_ref: c.VkAttachmentReference = undefined;
     var has_depth = false;
 
-    if (color_attachment != null) {
-        // The color format is hardcoded because VulkanTexture carries no
-        // VkFormat (only the ZawraGraphicsTextureFormat enum) and textures
-        // created via ZG_CreateTexture are always R8G8B8A8_UNORM; parameterizing
-        // this would need an ABI/struct change. Imported textures whose
-        // VkFormat differs must therefore not be used as color attachments.
+    if (color_attachment) |tex| {
+        // Use the VkFormat the texture was actually created/imported with
+        // (recorded in VulkanTexture.vk_format), not an assumed RGBA8:
+        // imported dma-buf textures can be B8G8R8A8_UNORM, and a render
+        // pass describing a different format than the image view is a
+        // validation error. vk_format==0 (never recorded) falls back to
+        // the R8G8B8A8_UNORM that ZG_CreateTexture always creates.
         attachments[count] = .{
             .flags = 0,
-            .format = c.VK_FORMAT_R8G8B8A8_UNORM,
+            .format = if (tex.vk_format != 0) tex.vk_format else c.VK_FORMAT_R8G8B8A8_UNORM,
             .samples = c.VK_SAMPLE_COUNT_1_BIT,
             .loadOp = c.VK_ATTACHMENT_LOAD_OP_CLEAR,
             .storeOp = c.VK_ATTACHMENT_STORE_OP_STORE,
@@ -255,6 +256,8 @@ pub fn cmdBindFramebuffer(surface: *VulkanSurface, cmd: *VulkanCommandBuffer, fr
     if (cmd.render_pass_began) {
         c.vkCmdEndRenderPass(cmd.cmd);
         cmd.render_pass_began = false;
+        cmd.has_active_render_pass = false;
+        cmd.active_render_pass = null;
     }
 
     // clearValueCount must match the attachment count of the render pass
@@ -281,9 +284,26 @@ pub fn cmdBindFramebuffer(surface: *VulkanSurface, cmd: *VulkanCommandBuffer, fr
             clear_count += 1;
         }
     }
+    // Attachment signature of the pass actually begun, for cmdBindPipeline's
+    // lazy rebuild check. Own offscreen passes are always 1x with the color
+    // texture's recorded format and the renderbuffer's depth format; the
+    // surface fallback mirrors createMainRenderPass (R8G8B8A8 color, D32
+    // depth only when MSAA is on).
+    const active_rp = if (framebuffer.render_pass != null) framebuffer.render_pass else surface.render_pass;
+    const active_samples: u32 = if (framebuffer.render_pass != null) 1 else surface.msaa_samples;
+    const active_color_format: c.VkFormat = if (framebuffer.render_pass != null)
+        (if (framebuffer.color_attachment) |t| (if (t.vk_format != 0) t.vk_format else c.VK_FORMAT_R8G8B8A8_UNORM) else 0)
+    else
+        c.VK_FORMAT_R8G8B8A8_UNORM;
+    const active_depth_format: c.VkFormat = if (framebuffer.render_pass != null)
+        (if (framebuffer.depth_stencil_attachment) |rb| rb.format else 0)
+    else if (surface.msaa_samples > 1)
+        c.VK_FORMAT_D32_SFLOAT
+    else
+        0;
     const begin_info = std.mem.zeroInit(c.VkRenderPassBeginInfo, .{
         .sType = c.VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
-        .renderPass = if (framebuffer.render_pass != null) framebuffer.render_pass else surface.render_pass,
+        .renderPass = active_rp,
         .framebuffer = framebuffer.framebuffer,
         .renderArea = .{ .offset = .{ .x = 0, .y = 0 }, .extent = .{ .width = framebuffer.width, .height = framebuffer.height } },
         .clearValueCount = clear_count,
@@ -291,6 +311,11 @@ pub fn cmdBindFramebuffer(surface: *VulkanSurface, cmd: *VulkanCommandBuffer, fr
     });
     c.vkCmdBeginRenderPass(cmd.cmd, &begin_info, c.VK_SUBPASS_CONTENTS_INLINE);
     cmd.render_pass_began = true;
+    cmd.active_render_pass = active_rp;
+    cmd.active_samples = active_samples;
+    cmd.active_color_format = active_color_format;
+    cmd.active_depth_format = active_depth_format;
+    cmd.has_active_render_pass = true;
 
     const viewport = c.VkViewport{ .x = 0, .y = 0, .width = @floatFromInt(framebuffer.width), .height = @floatFromInt(framebuffer.height), .minDepth = 0, .maxDepth = 1 };
     c.vkCmdSetViewport(cmd.cmd, 0, 1, @as([*]const c.VkViewport, @ptrCast(&viewport)));

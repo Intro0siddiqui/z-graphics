@@ -249,6 +249,11 @@ pub fn beginMRTCommandBuffer(mrt: *MRTSurface) ?*VulkanCommandBuffer {
     mrt.surface.current_cmd.pool = mrt.cmd_pool;
     mrt.surface.current_cmd.render_pass_began = true;
     mrt.surface.current_cmd.surface = mrt.surface;
+    mrt.surface.current_cmd.active_render_pass = mrt.render_pass;
+    mrt.surface.current_cmd.active_samples = 1;
+    mrt.surface.current_cmd.active_color_format = c.VK_FORMAT_R8G8B8A8_UNORM;
+    mrt.surface.current_cmd.active_depth_format = c.VK_FORMAT_D32_SFLOAT;
+    mrt.surface.current_cmd.has_active_render_pass = true;
     return &mrt.surface.current_cmd;
 }
 
@@ -257,6 +262,8 @@ pub fn endMRTSurface(mrt: *MRTSurface) void {
     c.vkCmdEndRenderPass(mrt.cmd_buffer);
     mrt.began = false;
     mrt.surface.current_cmd.render_pass_began = false;
+    mrt.surface.current_cmd.has_active_render_pass = false;
+    mrt.surface.current_cmd.active_render_pass = null;
     _ = c.vkEndCommandBuffer(mrt.cmd_buffer);
 
     _ = submitAndWait(mrt.surface, mrt.cmd_buffer);
@@ -716,6 +723,11 @@ pub fn beginStencilCommandBuffer(stencil: *StencilSurface) ?*VulkanCommandBuffer
     stencil.surface.current_cmd.pool = stencil.cmd_pool;
     stencil.surface.current_cmd.render_pass_began = true;
     stencil.surface.current_cmd.surface = stencil.surface;
+    stencil.surface.current_cmd.active_render_pass = stencil.render_pass;
+    stencil.surface.current_cmd.active_samples = 1;
+    stencil.surface.current_cmd.active_color_format = c.VK_FORMAT_R8G8B8A8_UNORM;
+    stencil.surface.current_cmd.active_depth_format = c.VK_FORMAT_D32_SFLOAT_S8_UINT;
+    stencil.surface.current_cmd.has_active_render_pass = true;
     return &stencil.surface.current_cmd;
 }
 
@@ -724,6 +736,8 @@ pub fn endStencilSurface(stencil: *StencilSurface) void {
     c.vkCmdEndRenderPass(stencil.cmd_buffer);
     stencil.began = false;
     stencil.surface.current_cmd.render_pass_began = false;
+    stencil.surface.current_cmd.has_active_render_pass = false;
+    stencil.surface.current_cmd.active_render_pass = null;
     _ = c.vkEndCommandBuffer(stencil.cmd_buffer);
 
     _ = submitAndWait(stencil.surface, stencil.cmd_buffer);
@@ -914,7 +928,32 @@ pub fn createStencilPipeline(surface: *VulkanSurface, desc: *const @import("../l
     }
 
     const vulkan_pipeline = std.heap.page_allocator.create(VulkanPipeline) catch return null;
-    vulkan_pipeline.* = .{ .pipeline = pipeline, .layout = layout };
+    // Snapshot for cmdBindPipeline's lazy rebuild. Creation above hardcodes
+    // VK_SAMPLE_COUNT_1_BIT multisampling (unlike the other pipeline
+    // constructors), so the snapshot records 1 sample; the depth signature
+    // still follows the surface render pass it was created against (D32
+    // only under MSAA). A rebuild after ZG_SetMSAA uses the active pass's
+    // sample count. Owned SPIR-V copies make the pipeline rebuildable even
+    // though the temporary shader modules were already destroyed.
+    vulkan_pipeline.* = .{
+        .pipeline = pipeline,
+        .layout = layout,
+        .surface = surface,
+        .render_pass = surface.render_pass,
+        .msaa_samples = 1,
+        .color_format = c.VK_FORMAT_R8G8B8A8_UNORM,
+        .depth_format = if (surface.msaa_samples > 1) c.VK_FORMAT_D32_SFLOAT else 0,
+        .blend_enable = desc.blend_enable,
+        .src_color_blend_factor = desc.src_color_blend_factor,
+        .dst_color_blend_factor = desc.dst_color_blend_factor,
+        .color_blend_op = desc.color_blend_op,
+        .src_alpha_blend_factor = desc.src_alpha_blend_factor,
+        .dst_alpha_blend_factor = desc.dst_alpha_blend_factor,
+        .alpha_blend_op = desc.alpha_blend_op,
+        .stencil = true,
+        .vert_spirv = mod_pipeline.duplicateSpirv(vert_code),
+        .frag_spirv = mod_pipeline.duplicateSpirv(frag_code),
+    };
     surface.retainChild();
     return vulkan_pipeline;
 }

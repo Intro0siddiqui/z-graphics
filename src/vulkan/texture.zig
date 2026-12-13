@@ -368,7 +368,7 @@ pub fn createYUVTexture(surface: *VulkanSurface, desc: *const zgraphics.ZawraGra
         c.vkDestroyImage(surface.device, image, null);
         return null;
     };
-    tex.* = .{ .image = image, .memory = memory, .view = view, .width = desc.width, .height = desc.height, .sampler = sampler, .descriptor_set = null, .ycbcr_conversion = null, .format = desc.format };
+    tex.* = .{ .image = image, .memory = memory, .view = view, .width = desc.width, .height = desc.height, .sampler = sampler, .descriptor_set = null, .ycbcr_conversion = null, .format = desc.format, .vk_format = vk_format };
 
     if (surface.descriptor_set_layout != null and surface.descriptor_pool != null) {
         tex.descriptor_set = allocateDescriptorSet(surface, sampler, view) orelse tex.descriptor_set;
@@ -475,7 +475,9 @@ pub fn createTexture(surface: *VulkanSurface, desc: *const zgraphics.ZawraGraphi
     }
 
     const tex = std.heap.c_allocator.create(VulkanTexture) catch return null;
-    tex.* = .{ .image = image, .memory = memory, .view = view, .width = desc.width, .height = desc.height, .sampler = sampler, .descriptor_set = null, .ycbcr_conversion = null, .format = desc.format };
+    // This path always creates an R8G8B8A8_UNORM image (see image_info
+    // above), regardless of desc.format; record that actual format.
+    tex.* = .{ .image = image, .memory = memory, .view = view, .width = desc.width, .height = desc.height, .sampler = sampler, .descriptor_set = null, .ycbcr_conversion = null, .format = desc.format, .vk_format = c.VK_FORMAT_R8G8B8A8_UNORM };
 
     if (surface.descriptor_set_layout != null and surface.descriptor_pool != null) {
         tex.descriptor_set = allocateDescriptorSet(surface, sampler, view) orelse tex.descriptor_set;
@@ -603,7 +605,7 @@ pub fn finishImportedTexture(
         c.vkDestroyImage(surface.device, image, null);
         return null;
     };
-    tex.* = .{ .image = image, .memory = memory, .view = view, .width = width, .height = height, .sampler = sampler, .descriptor_set = null, .ycbcr_conversion = null, .format = format };
+    tex.* = .{ .image = image, .memory = memory, .view = view, .width = width, .height = height, .sampler = sampler, .descriptor_set = null, .ycbcr_conversion = null, .format = format, .vk_format = vk_format };
 
     if (surface.descriptor_set_layout != null and surface.descriptor_pool != null) {
         tex.descriptor_set = allocateDescriptorSet(surface, sampler, view) orelse tex.descriptor_set;

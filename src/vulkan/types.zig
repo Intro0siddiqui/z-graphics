@@ -603,9 +603,51 @@ pub const VulkanCommandBuffer = struct {
     last_descriptor_set: c.VkDescriptorSet = null,
     last_bound_buffers: [16]?*VulkanBuffer = [_]?*VulkanBuffer{null} ** 16,
     last_bound_offsets: [16]u64 = [_]u64{0} ** 16,
+    // Render pass currently begun on this command buffer, if any. Set by the
+    // begin sites (cmdClearColor/cmdClearAttachments, cmdBindFramebuffer,
+    // MRT/stencil begins) so cmdBindPipeline can tell whether a pipeline is
+    // compatible with the active pass after ZG_SetMSAA swapped
+    // surface.render_pass/msaa_samples. The samples/format fields describe
+    // that pass's attachments (depth_format 0 = no depth attachment).
+    active_render_pass: c.VkRenderPass = null,
+    active_samples: u32 = 1,
+    active_color_format: c.VkFormat = 0,
+    active_depth_format: c.VkFormat = 0,
+    has_active_render_pass: bool = false,
 };
 
-pub const VulkanPipeline = struct { pipeline: c.VkPipeline, layout: c.VkPipelineLayout };
+pub const VulkanPipeline = struct {
+    pipeline: c.VkPipeline,
+    layout: c.VkPipelineLayout,
+    // Creation snapshot used for lazy rebuild in cmdBindPipeline: a Vulkan
+    // pipeline is only compatible with render passes whose attachment
+    // signature (samples, color format, depth format) matches the one it
+    // was created against. ZG_SetMSAA (and offscreen framebuffers) change
+    // that signature, so the stored SPIR-V/blend/vertex state below lets
+    // cmdBindPipeline rebuild just the VkPipeline (reusing `layout`, which
+    // is render-pass independent) when the active signature differs.
+    // vert_spirv/frag_spirv are owned copies (page_allocator), freed by
+    // destroyPipeline; null means the pipeline cannot be rebuilt.
+    surface: ?*VulkanSurface = null,
+    render_pass: c.VkRenderPass = null,
+    msaa_samples: u32 = 1,
+    color_format: c.VkFormat = c.VK_FORMAT_R8G8B8A8_UNORM,
+    depth_format: c.VkFormat = 0,
+    blend_enable: u32 = 0,
+    src_color_blend_factor: u32 = 0,
+    dst_color_blend_factor: u32 = 0,
+    color_blend_op: u32 = 0,
+    src_alpha_blend_factor: u32 = 0,
+    dst_alpha_blend_factor: u32 = 0,
+    alpha_blend_op: u32 = 0,
+    vertex_bindings: [16]c.VkVertexInputBindingDescription = undefined,
+    vertex_attributes: [16]c.VkVertexInputAttributeDescription = undefined,
+    binding_count: u32 = 0,
+    attribute_count: u32 = 0,
+    stencil: bool = false,
+    vert_spirv: ?[]u8 = null,
+    frag_spirv: ?[]u8 = null,
+};
 
 pub const StorageBinding = extern struct {
     binding: u32,
@@ -620,10 +662,31 @@ pub const VulkanComputePipeline = struct {
     surface: *VulkanSurface,
 };
 
-pub const VulkanTexture = struct { image: c.VkImage, memory: c.VkDeviceMemory, view: c.VkImageView, width: u32, height: u32, sampler: c.VkSampler, descriptor_set: c.VkDescriptorSet, ycbcr_conversion: c.VkSamplerYcbcrConversion = null, format: zgraphics.ZawraGraphicsTextureFormat = .R8G8B8A8_Unorm };
+pub const VulkanTexture = struct {
+    image: c.VkImage,
+    memory: c.VkDeviceMemory,
+    view: c.VkImageView,
+    width: u32,
+    height: u32,
+    sampler: c.VkSampler,
+    descriptor_set: c.VkDescriptorSet,
+    ycbcr_conversion: c.VkSamplerYcbcrConversion = null,
+    format: zgraphics.ZawraGraphicsTextureFormat = .R8G8B8A8_Unorm,
+    // Actual VkFormat the image/view were created with. createTexture and
+    // createYUVTexture always use R8G8B8A8_UNORM; imported textures carry
+    // the format negotiated at import (e.g. B8G8R8A8_UNORM for dma-buf).
+    // createOffscreenRenderPass uses this instead of assuming RGBA8, so a
+    // non-RGBA texture used as a color attachment gets a matching pass.
+    vk_format: c.VkFormat = c.VK_FORMAT_R8G8B8A8_UNORM,
+};
 
 pub const VulkanShaderModule = struct {
     module: c.VkShaderModule,
+    // Owned copy of the SPIR-V passed to ZG_CreateShaderModule
+    // (page_allocator), freed by destroyShaderModulePublic. Pipelines
+    // created from this module copy it again so they can be rebuilt after
+    // ZG_SetMSAA even if the caller destroys the shader module first.
+    spirv_owned: ?[]u8 = null,
 };
 
 pub const VulkanTimerQuery = struct {

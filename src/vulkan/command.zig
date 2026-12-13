@@ -39,6 +39,9 @@ pub fn beginCommandBuffer(surface: *VulkanSurface) ?*VulkanCommandBuffer {
     surface.current_cmd.cmd = surface.render_cmd;
     surface.current_cmd.pool = surface.render_pool;
     surface.current_cmd.render_pass_began = false;
+    surface.current_cmd.has_active_render_pass = false;
+    surface.current_cmd.active_render_pass = null;
+    surface.current_cmd.active_samples = surface.msaa_samples;
     surface.current_cmd.pipeline_layout = null;
     surface.current_cmd.current_descriptor_set = null;
     surface.current_cmd.last_descriptor_set = null;
@@ -84,6 +87,13 @@ pub fn cmdClearColor(cmd: *VulkanCommandBuffer, r: f32, g: f32, b: f32, a: f32) 
         c.vkCmdBeginRenderPass(cmd.cmd, &begin_info, c.VK_SUBPASS_CONTENTS_INLINE);
     }
     cmd.render_pass_began = true;
+    // Surface render pass signature (see createMainRenderPass in types.zig):
+    // R8G8B8A8 color, D32 depth only under MSAA. For cmdBindPipeline.
+    cmd.active_render_pass = surface.render_pass;
+    cmd.active_samples = surface.msaa_samples;
+    cmd.active_color_format = c.VK_FORMAT_R8G8B8A8_UNORM;
+    cmd.active_depth_format = if (surface.msaa_samples > 1) c.VK_FORMAT_D32_SFLOAT else 0;
+    cmd.has_active_render_pass = true;
 
     const viewport = c.VkViewport{ .x = 0, .y = 0, .width = @floatFromInt(surface.width), .height = @floatFromInt(surface.height), .minDepth = 0, .maxDepth = 1 };
     c.vkCmdSetViewport(cmd.cmd, 0, 1, @as([*]const c.VkViewport, @ptrCast(&viewport)));
@@ -124,6 +134,11 @@ pub fn cmdClearAttachments(cmd: *VulkanCommandBuffer, color: bool, depth: bool, 
             c.vkCmdBeginRenderPass(cmd.cmd, &begin_info, c.VK_SUBPASS_CONTENTS_INLINE);
         }
         cmd.render_pass_began = true;
+        cmd.active_render_pass = surface.render_pass;
+        cmd.active_samples = surface.msaa_samples;
+        cmd.active_color_format = c.VK_FORMAT_R8G8B8A8_UNORM;
+        cmd.active_depth_format = if (surface.msaa_samples > 1) c.VK_FORMAT_D32_SFLOAT else 0;
+        cmd.has_active_render_pass = true;
 
         const viewport = c.VkViewport{ .x = 0, .y = 0, .width = @floatFromInt(surface.width), .height = @floatFromInt(surface.height), .minDepth = 0, .maxDepth = 1 };
         c.vkCmdSetViewport(cmd.cmd, 0, 1, @as([*]const c.VkViewport, @ptrCast(&viewport)));
@@ -195,6 +210,9 @@ pub fn cmdSetScissor(cmd: *VulkanCommandBuffer, x: i32, y: i32, width: u32, heig
 pub fn submitCommandBuffer(surface: *VulkanSurface, cmd: *VulkanCommandBuffer) void {
     if (builtin.os.tag != .linux) return;
     if (cmd.render_pass_began) c.vkCmdEndRenderPass(cmd.cmd);
+    cmd.render_pass_began = false;
+    cmd.has_active_render_pass = false;
+    cmd.active_render_pass = null;
 
     // Presentation: blit the offscreen render target into the acquired
     // swapchain image. Rendering never targets the swapchain directly, which

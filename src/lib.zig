@@ -212,6 +212,18 @@ pub export fn ZG_DestroyPipeline(handle: ZawraGraphicsHandle, pipeline: ?ZawraGr
     if (builtin.os.tag == .windows) windows_d3d12.destroyPipeline(@ptrCast(@alignCast(handle)), @ptrCast(@alignCast(pipeline.?)));
 }
 
+/// Binds a graphics pipeline for drawing.
+///
+/// Vulkan note: pipelines are compiled against one render-pass signature
+/// (sample count + attachment formats). If that signature changed since the
+/// pipeline was created — notably after `ZG_SetMSAA` swapped the surface
+/// render pass, or when binding inside an offscreen framebuffer — the
+/// pipeline is transparently rebuilt for the active render pass on first
+/// bind (the first such bind may stall on a device idle). Pipelines whose
+/// SPIR-V could not be retained cannot be rebuilt; binding one after a
+/// signature change is skipped with an error log instead of being UB, so
+/// recreate such pipelines after `ZG_SetMSAA` (none of the current Vulkan
+/// constructors produce them). Metal/D3D12 pipelines are unaffected.
 pub export fn ZG_CmdBindPipeline(cmd: ZawraGraphicsCommandBuffer, pipeline: ZawraGraphicsPipeline) void {
     if (builtin.os.tag == .linux) vulkan.cmdBindPipeline(@ptrCast(@alignCast(cmd)), @ptrCast(@alignCast(pipeline)));
     if (builtin.os.tag == .macos) macos_metal.cmdBindPipeline(@ptrCast(@alignCast(cmd)), @ptrCast(@alignCast(pipeline)));
@@ -698,6 +710,12 @@ pub export fn ZG_RecreateSwapchain(handle: ZawraGraphicsHandle, width: u32, heig
     _ = recreateSwapchainChecked(handle, width, height);
 }
 
+/// Changes the surface MSAA sample count, recreating the surface render
+/// pass/framebuffer (Linux/Vulkan only; returns false elsewhere).
+///
+/// Existing pipelines do not need to be recreated by the caller: they were
+/// compiled against the old render pass/sample count, and `ZG_CmdBindPipeline`
+/// lazily rebuilds them for the new signature on first bind (see there).
 pub export fn ZG_SetMSAA(handle: ZawraGraphicsHandle, samples: u32) bool {
     if (builtin.os.tag == .linux) {
         const surface: *vulkan.VulkanSurface = @ptrCast(@alignCast(handle));
