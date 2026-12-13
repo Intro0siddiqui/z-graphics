@@ -9,6 +9,8 @@ const VulkanComputePipeline = mod_types.VulkanComputePipeline;
 const VulkanSurface = mod_types.VulkanSurface;
 const VulkanShaderModule = mod_types.VulkanShaderModule;
 const VulkanPipeline = mod_types.VulkanPipeline;
+const PipelineSignature = mod_types.PipelineSignature;
+const PipelineVariant = mod_types.PipelineVariant;
 const VulkanCommandBuffer = mod_types.VulkanCommandBuffer;
 const StorageBinding = mod_types.StorageBinding;
 const LayerPushConstants = mod_types.LayerPushConstants;
@@ -34,6 +36,7 @@ fn storeSurfaceSnapshot(pipeline: *VulkanPipeline, surface: *VulkanSurface) void
     pipeline.msaa_samples = surface.msaa_samples;
     pipeline.color_format = c.VK_FORMAT_R8G8B8A8_UNORM;
     pipeline.depth_format = surfaceDepthFormat(surface);
+    pipeline.color_attachment_count = 1;
 }
 
 fn storeBlendState(pipeline: *VulkanPipeline, desc: ?*const @import("../lib.zig").PipelineDesc) void {
@@ -48,21 +51,78 @@ fn storeBlendState(pipeline: *VulkanPipeline, desc: ?*const @import("../lib.zig"
     }
 }
 
-/// Rebuilds pipeline.pipeline for a different render-pass signature,
-/// reusing pipeline.layout (render-pass independent). The new pipeline is
-/// created before the old one is destroyed; the device is idled before the
-/// destroy because the old handle may still be referenced by an in-flight
-/// command buffer. This only runs on the first bind after the signature
-/// changed (e.g. ZG_SetMSAA), mirroring the vkDeviceWaitIdle already used
-/// for render-pass/framebuffer teardown in surface.zig. On failure the old
-/// pipeline and snapshot are left untouched so a later bind can retry.
+/// Default disabled depth/stencil state required by Vulkan whenever a
+/// graphics pipeline is created against a render pass with a depth/stencil
+/// attachment (passing null for pDepthStencilState is a validation error).
+pub fn defaultDisabledDepthStencilState() c.VkPipelineDepthStencilStateCreateInfo {
+    return std.mem.zeroInit(c.VkPipelineDepthStencilStateCreateInfo, .{
+        .sType = c.VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+        .depthTestEnable = 0,
+        .depthWriteEnable = 0,
+        .depthCompareOp = c.VK_COMPARE_OP_ALWAYS,
+        .depthBoundsTestEnable = 0,
+        .stencilTestEnable = 0,
+        .minDepthBounds = 0,
+        .maxDepthBounds = 1,
+    });
+}
+
+/// Selects the pDepthStencilState pointer for a graphics pipeline:
+/// stencil pipelines use `stencil_state`, non-stencil pipelines on
+/// depth-bearing passes use `default_disabled_state`, and color-only passes
+/// use `null`.
+pub fn selectDepthStencilState(
+    stencil: bool,
+    target_depth_format: c.VkFormat,
+    stencil_state: *const c.VkPipelineDepthStencilStateCreateInfo,
+    default_disabled_state: *const c.VkPipelineDepthStencilStateCreateInfo,
+) ?*const anyopaque {
+    if (stencil) return @ptrCast(stencil_state);
+    if (target_depth_format != 0) return @ptrCast(default_disabled_state);
+    return null;
+}
+
+/// Builds color blend state matching `target_color_attachment_count` (0..8).
+/// Depth-only passes (`0`) produce `attachmentCount = 0` and
+/// `pAttachments = null`.
+pub fn buildColorBlendState(
+    pipeline: *const VulkanPipeline,
+    target_color_attachment_count: u32,
+    attachments_buf: *[8]c.VkPipelineColorBlendAttachmentState,
+) c.VkPipelineColorBlendStateCreateInfo {
+    const count: u32 = @min(target_color_attachment_count, @as(u32, attachments_buf.len));
+    const template = std.mem.zeroInit(c.VkPipelineColorBlendAttachmentState, .{
+        .colorWriteMask = 0xF,
+        .blendEnable = pipeline.blend_enable,
+        .srcColorBlendFactor = pipeline.src_color_blend_factor,
+        .dstColorBlendFactor = pipeline.dst_color_blend_factor,
+        .colorBlendOp = pipeline.color_blend_op,
+        .srcAlphaBlendFactor = pipeline.src_alpha_blend_factor,
+        .dstAlphaBlendFactor = pipeline.dst_alpha_blend_factor,
+        .alphaBlendOp = pipeline.alpha_blend_op,
+    });
+    for (0..count) |i| {
+        attachments_buf[i] = template;
+    }
+    return std.mem.zeroInit(c.VkPipelineColorBlendStateCreateInfo, .{
+        .sType = 26,
+        .logicOpEnable = 0,
+        .attachmentCount = count,
+        .pAttachments = if (count > 0) @as([*]const c.VkPipelineColorBlendAttachmentState, @ptrCast(attachments_buf)) else null,
+    });
+}
+
+/// Compiles a new VkPipeline variant for `target_sig`, reusing
+/// `pipeline.layout` (render-pass independent), and caches the previous active
+/// handle in `pipeline.variants` instead of destroying it mid-command-buffer.
+/// All compiled variants are destroyed together in `destroyPipeline` after
+/// `vkDeviceWaitIdle`. On failure the existing active pipeline and cache are
+/// left untouched.
 fn rebuildPipeline(
     surface: *VulkanSurface,
     pipeline: *VulkanPipeline,
     target_render_pass: c.VkRenderPass,
-    target_samples: u32,
-    target_color_format: c.VkFormat,
-    target_depth_format: c.VkFormat,
+    target_sig: PipelineSignature,
 ) bool {
     const vert_code = pipeline.vert_spirv orelse return false;
     const frag_code = pipeline.frag_spirv orelse return false;
@@ -93,19 +153,10 @@ fn rebuildPipeline(
     };
     const viewport_state = std.mem.zeroInit(c.VkPipelineViewportStateCreateInfo, .{ .sType = 22, .viewportCount = 1, .scissorCount = 1 });
     const rasterizer = std.mem.zeroInit(c.VkPipelineRasterizationStateCreateInfo, .{ .sType = 23, .depthClampEnable = 0, .rasterizerDiscardEnable = 0, .polygonMode = c.VK_POLYGON_MODE_FILL, .lineWidth = 1, .cullMode = c.VK_CULL_MODE_NONE, .frontFace = c.VK_FRONT_FACE_CLOCKWISE, .depthBiasEnable = 0 });
-    const multisampling = std.mem.zeroInit(c.VkPipelineMultisampleStateCreateInfo, .{ .sType = 24, .sampleShadingEnable = if (target_samples > 1) @as(u32, 1) else 0, .minSampleShading = if (target_samples > 1) @as(f32, 0.25) else 0, .rasterizationSamples = target_samples });
-    const color_blend_attachment = std.mem.zeroInit(c.VkPipelineColorBlendAttachmentState, .{
-        .colorWriteMask = 0xF,
-        .blendEnable = pipeline.blend_enable,
-        .srcColorBlendFactor = pipeline.src_color_blend_factor,
-        .dstColorBlendFactor = pipeline.dst_color_blend_factor,
-        .colorBlendOp = pipeline.color_blend_op,
-        .srcAlphaBlendFactor = pipeline.src_alpha_blend_factor,
-        .dstAlphaBlendFactor = pipeline.dst_alpha_blend_factor,
-        .alphaBlendOp = pipeline.alpha_blend_op,
-    });
-    const color_blending = std.mem.zeroInit(c.VkPipelineColorBlendStateCreateInfo, .{ .sType = 26, .logicOpEnable = 0, .attachmentCount = 1, .pAttachments = @as([*]const c.VkPipelineColorBlendAttachmentState, @ptrCast(&color_blend_attachment)) });
-    const depth_stencil_state = c.VkPipelineDepthStencilStateCreateInfo{
+    const multisampling = std.mem.zeroInit(c.VkPipelineMultisampleStateCreateInfo, .{ .sType = 24, .sampleShadingEnable = if (target_sig.samples > 1) @as(u32, 1) else 0, .minSampleShading = if (target_sig.samples > 1) @as(f32, 0.25) else 0, .rasterizationSamples = target_sig.samples });
+    var color_blend_attachments: [8]c.VkPipelineColorBlendAttachmentState = undefined;
+    const color_blending = buildColorBlendState(pipeline, target_sig.color_attachment_count, &color_blend_attachments);
+    const stencil_depth_state = c.VkPipelineDepthStencilStateCreateInfo{
         .sType = c.VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
         .depthTestEnable = 0,
         .depthWriteEnable = 0,
@@ -117,6 +168,7 @@ fn rebuildPipeline(
         .minDepthBounds = 0,
         .maxDepthBounds = 1,
     };
+    const default_depth_stencil_state = defaultDisabledDepthStencilState();
 
     const pipeline_info = c.VkGraphicsPipelineCreateInfo{
         .sType = 28,
@@ -129,7 +181,7 @@ fn rebuildPipeline(
         .pViewportState = &viewport_state,
         .pRasterizationState = &rasterizer,
         .pMultisampleState = &multisampling,
-        .pDepthStencilState = if (pipeline.stencil) @as(?*const anyopaque, @ptrCast(&depth_stencil_state)) else null,
+        .pDepthStencilState = selectDepthStencilState(pipeline.stencil, target_sig.depth_format, &stencil_depth_state, &default_depth_stencil_state),
         .pColorBlendState = &color_blending,
         .pDynamicState = &dynamic_state_info,
         .layout = pipeline.layout,
@@ -138,18 +190,17 @@ fn rebuildPipeline(
     };
     var new_pipeline: c.VkPipeline = null;
     if (c.vkCreateGraphicsPipelines(surface.device, null, 1, @as([*]const c.VkGraphicsPipelineCreateInfo, @ptrCast(&pipeline_info)), null, &new_pipeline) != c.VK_SUCCESS) {
-        std.debug.print("[Z-GRAPHICS] cmdBindPipeline: pipeline rebuild failed (renderPass={any} samples={d})\n", .{ target_render_pass, target_samples });
+        std.debug.print("[Z-GRAPHICS] cmdBindPipeline: pipeline rebuild failed (renderPass={any} samples={d} color_attachments={d})\n", .{ target_render_pass, target_sig.samples, target_sig.color_attachment_count });
         return false;
     }
 
-    _ = c.vkDeviceWaitIdle(surface.device);
-    if (pipeline.pipeline != null) c.vkDestroyPipeline(surface.device, pipeline.pipeline, null);
-    pipeline.pipeline = new_pipeline;
+    pipeline.installVariant(std.heap.page_allocator, target_sig, target_render_pass, new_pipeline) catch {
+        // new_pipeline has never been bound to any command buffer, so it is
+        // safe to destroy on OOM while keeping the existing active handle live.
+        c.vkDestroyPipeline(surface.device, new_pipeline, null);
+        return false;
+    };
     pipeline.surface = surface;
-    pipeline.render_pass = target_render_pass;
-    pipeline.msaa_samples = target_samples;
-    pipeline.color_format = target_color_format;
-    pipeline.depth_format = target_depth_format;
     return true;
 }
 
@@ -276,6 +327,7 @@ pub fn createPipeline(surface: *VulkanSurface, desc: *const @import("../lib.zig"
         return null;
     }
 
+    const default_depth_stencil_state = defaultDisabledDepthStencilState();
     const pipeline_info = c.VkGraphicsPipelineCreateInfo{
         .sType = 28, // VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO
         .pNext = null,
@@ -287,6 +339,7 @@ pub fn createPipeline(surface: *VulkanSurface, desc: *const @import("../lib.zig"
         .pViewportState = &viewport_state,
         .pRasterizationState = &rasterizer,
         .pMultisampleState = &multisampling,
+        .pDepthStencilState = if (surfaceDepthFormat(surface) != 0) @as(?*const anyopaque, @ptrCast(&default_depth_stencil_state)) else null,
         .pColorBlendState = &color_blending,
         .pDynamicState = &dynamic_state_info,
         .layout = pipeline_layout,
@@ -310,8 +363,17 @@ pub fn createPipeline(surface: *VulkanSurface, desc: *const @import("../lib.zig"
 
 pub fn destroyPipeline(surface: *VulkanSurface, pipeline: *VulkanPipeline) void {
     if (builtin.os.tag != .linux) return;
-    if (pipeline.pipeline != null) c.vkDestroyPipeline(surface.device, pipeline.pipeline, null);
-    if (pipeline.layout != null) c.vkDestroyPipelineLayout(surface.device, pipeline.layout, null);
+    if (surface.device != null) {
+        _ = c.vkDeviceWaitIdle(surface.device);
+        if (pipeline.pipeline != null) c.vkDestroyPipeline(surface.device, pipeline.pipeline, null);
+        for (pipeline.variants.items) |variant| {
+            if (variant.pipeline != null and variant.pipeline != pipeline.pipeline) {
+                c.vkDestroyPipeline(surface.device, variant.pipeline, null);
+            }
+        }
+        if (pipeline.layout != null) c.vkDestroyPipelineLayout(surface.device, pipeline.layout, null);
+    }
+    pipeline.variants.deinit(std.heap.page_allocator);
     if (pipeline.vert_spirv) |code| std.heap.page_allocator.free(code);
     if (pipeline.frag_spirv) |code| std.heap.page_allocator.free(code);
     std.heap.page_allocator.destroy(pipeline);
@@ -329,34 +391,35 @@ pub fn cmdBindPipeline(cmd: *VulkanCommandBuffer, pipeline: *VulkanPipeline) voi
     // render-pass handles keeps compatible passes (e.g. 1x surface vs 1x
     // offscreen with the same formats) rebuild-free.
     var target_render_pass = surface.render_pass;
-    var target_samples = surface.msaa_samples;
-    var target_color_format: c.VkFormat = c.VK_FORMAT_R8G8B8A8_UNORM;
-    var target_depth_format = surfaceDepthFormat(surface);
+    var target_sig = PipelineSignature{
+        .samples = surface.msaa_samples,
+        .color_format = c.VK_FORMAT_R8G8B8A8_UNORM,
+        .depth_format = surfaceDepthFormat(surface),
+        .color_attachment_count = 1,
+    };
     if (cmd.has_active_render_pass and cmd.active_render_pass != null) {
         target_render_pass = cmd.active_render_pass;
-        target_samples = cmd.active_samples;
-        target_color_format = cmd.active_color_format;
-        target_depth_format = cmd.active_depth_format;
+        target_sig = .{
+            .samples = cmd.active_samples,
+            .color_format = cmd.active_color_format,
+            .depth_format = cmd.active_depth_format,
+            .color_attachment_count = cmd.active_color_attachment_count,
+        };
     }
 
     // Signature-only comparison: a different-but-compatible render-pass
-    // handle (same samples/formats) can legally use this pipeline, so only
-    // a signature change (ZG_SetMSAA always changes samples together with
-    // the handle) makes it stale.
-    const stale = pipeline.msaa_samples != target_samples or
-        pipeline.color_format != target_color_format or
-        pipeline.depth_format != target_depth_format;
-    if (stale) {
-        // A pipeline built for another render pass/MSAA (notably after
-        // ZG_SetMSAA) must not be bound as-is: that is a Vulkan validation
-        // error. Rebuild from the retained SPIR-V when possible; if the
-        // pipeline carries no retained SPIR-V (or the rebuild fails) skip
-        // the bind instead of binding an incompatible pipeline.
-        if (pipeline.vert_spirv == null or pipeline.frag_spirv == null) {
-            std.debug.print("[Z-GRAPHICS] ERROR: ZG_CmdBindPipeline: pipeline is incompatible with the active render pass (built for renderPass={any} samples={d} color={d} depth={d}, active renderPass={any} samples={d} color={d} depth={d}) and cannot be rebuilt (no retained SPIR-V); recreate the pipeline after ZG_SetMSAA. Bind skipped.\n", .{ pipeline.render_pass, pipeline.msaa_samples, pipeline.color_format, pipeline.depth_format, target_render_pass, target_samples, target_color_format, target_depth_format });
-            return;
+    // handle (same samples/formats/color attachment count) can legally use
+    // this pipeline. On mismatch, first reuse a cached variant if we already
+    // compiled one for `target_sig`, otherwise compile and cache a new variant
+    // without destroying any previously bound handle mid-command-buffer.
+    if (!pipeline.activeSignature().eql(target_sig)) {
+        if (!pipeline.activateCachedVariant(target_sig)) {
+            if (pipeline.vert_spirv == null or pipeline.frag_spirv == null) {
+                std.debug.print("[Z-GRAPHICS] ERROR: ZG_CmdBindPipeline: pipeline is incompatible with the active render pass (built for renderPass={any} samples={d} color={d} depth={d} color_attachments={d}, active renderPass={any} samples={d} color={d} depth={d} color_attachments={d}) and cannot be rebuilt (no retained SPIR-V); recreate the pipeline after ZG_SetMSAA. Bind skipped.\n", .{ pipeline.render_pass, pipeline.msaa_samples, pipeline.color_format, pipeline.depth_format, pipeline.color_attachment_count, target_render_pass, target_sig.samples, target_sig.color_format, target_sig.depth_format, target_sig.color_attachment_count });
+                return;
+            }
+            if (!rebuildPipeline(surface, pipeline, target_render_pass, target_sig)) return;
         }
-        if (!rebuildPipeline(surface, pipeline, target_render_pass, target_samples, target_color_format, target_depth_format)) return;
     }
 
     c.vkCmdBindPipeline(cmd.cmd, c.VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.pipeline);
@@ -609,6 +672,7 @@ pub fn createPipelineFromShadersPublic(surface: *VulkanSurface, vert: *VulkanSha
         return null;
     }
 
+    const default_depth_stencil_state = defaultDisabledDepthStencilState();
     const pipeline_info = c.VkGraphicsPipelineCreateInfo{
         .sType = 28,
         .pNext = null,
@@ -620,6 +684,7 @@ pub fn createPipelineFromShadersPublic(surface: *VulkanSurface, vert: *VulkanSha
         .pViewportState = &viewport_state,
         .pRasterizationState = &rasterizer,
         .pMultisampleState = &multisampling,
+        .pDepthStencilState = if (surfaceDepthFormat(surface) != 0) @as(?*const anyopaque, @ptrCast(&default_depth_stencil_state)) else null,
         .pColorBlendState = &color_blending,
         .pDynamicState = &dynamic_state_info,
         .layout = pipeline_layout,
@@ -781,6 +846,7 @@ pub fn createPipelineFromShadersWithLayout(
         return null;
     }
 
+    const default_depth_stencil_state = defaultDisabledDepthStencilState();
     const pipeline_info = c.VkGraphicsPipelineCreateInfo{
         .sType = 28,
         .pNext = null,
@@ -792,6 +858,7 @@ pub fn createPipelineFromShadersWithLayout(
         .pViewportState = &viewport_state,
         .pRasterizationState = &rasterizer,
         .pMultisampleState = &multisampling,
+        .pDepthStencilState = if (surfaceDepthFormat(surface) != 0) @as(?*const anyopaque, @ptrCast(&default_depth_stencil_state)) else null,
         .pColorBlendState = &color_blending,
         .pDynamicState = &dynamic_state_info,
         .layout = pipeline_layout,
@@ -822,4 +889,160 @@ pub fn createPipelineFromShadersWithLayout(
     storeBlendState(vulkan_pipeline, desc);
     surface.retainChild();
     return vulkan_pipeline;
+}
+
+test "PipelineSignature equality includes color_attachment_count" {
+    const base = PipelineSignature{
+        .samples = 1,
+        .color_format = c.VK_FORMAT_R8G8B8A8_UNORM,
+        .depth_format = c.VK_FORMAT_D32_SFLOAT,
+        .color_attachment_count = 1,
+    };
+    const mrt4 = PipelineSignature{
+        .samples = 1,
+        .color_format = c.VK_FORMAT_R8G8B8A8_UNORM,
+        .depth_format = c.VK_FORMAT_D32_SFLOAT,
+        .color_attachment_count = 4,
+    };
+    const depth_only = PipelineSignature{
+        .samples = 1,
+        .color_format = 0,
+        .depth_format = c.VK_FORMAT_D32_SFLOAT,
+        .color_attachment_count = 0,
+    };
+
+    try std.testing.expect(base.eql(base));
+    try std.testing.expect(!base.eql(mrt4));
+    try std.testing.expect(!base.eql(depth_only));
+}
+
+test "VulkanPipeline caches and reuses compiled variants without destroying active handles" {
+    const alloc = std.testing.allocator;
+    const h0: c.VkPipeline = @ptrFromInt(0x1000);
+    const h1: c.VkPipeline = @ptrFromInt(0x2000);
+    const h2: c.VkPipeline = @ptrFromInt(0x3000);
+    const rp0: c.VkRenderPass = @ptrFromInt(0x100);
+    const rp1: c.VkRenderPass = @ptrFromInt(0x200);
+    const rp2: c.VkRenderPass = @ptrFromInt(0x300);
+
+    const sig_surface = PipelineSignature{
+        .samples = 4,
+        .color_format = c.VK_FORMAT_R8G8B8A8_UNORM,
+        .depth_format = c.VK_FORMAT_D32_SFLOAT,
+        .color_attachment_count = 1,
+    };
+    const sig_mrt = PipelineSignature{
+        .samples = 1,
+        .color_format = c.VK_FORMAT_R8G8B8A8_UNORM,
+        .depth_format = c.VK_FORMAT_D32_SFLOAT,
+        .color_attachment_count = 3,
+    };
+    const sig_depth_only = PipelineSignature{
+        .samples = 1,
+        .color_format = 0,
+        .depth_format = c.VK_FORMAT_D32_SFLOAT,
+        .color_attachment_count = 0,
+    };
+
+    var p = VulkanPipeline{
+        .pipeline = h0,
+        .layout = null,
+        .render_pass = rp0,
+        .msaa_samples = sig_surface.samples,
+        .color_format = sig_surface.color_format,
+        .depth_format = sig_surface.depth_format,
+        .color_attachment_count = sig_surface.color_attachment_count,
+    };
+    defer p.variants.deinit(alloc);
+
+    // Cache miss for MRT: install h1, retaining h0 in variants.
+    try std.testing.expect(!p.activateCachedVariant(sig_mrt));
+    try p.installVariant(alloc, sig_mrt, rp1, h1);
+    try std.testing.expectEqual(h1, p.pipeline);
+    try std.testing.expect(p.activeSignature().eql(sig_mrt));
+    try std.testing.expectEqual(@as(usize, 1), p.variants.items.len);
+    try std.testing.expectEqual(h0, p.variants.items[0].pipeline);
+
+    // Cache hit back to surface: reuses h0 and stashes h1 without allocating.
+    try std.testing.expect(p.activateCachedVariant(sig_surface));
+    try std.testing.expectEqual(h0, p.pipeline);
+    try std.testing.expectEqual(rp0, p.render_pass);
+    try std.testing.expectEqual(@as(usize, 1), p.variants.items.len);
+    try std.testing.expectEqual(h1, p.variants.items[0].pipeline);
+
+    // Cache miss for depth-only: install h2, retaining both h1 and h0.
+    try std.testing.expect(!p.activateCachedVariant(sig_depth_only));
+    try p.installVariant(alloc, sig_depth_only, rp2, h2);
+    try std.testing.expectEqual(h2, p.pipeline);
+    try std.testing.expectEqual(@as(usize, 2), p.variants.items.len);
+    try std.testing.expectEqual(h1, p.variants.items[0].pipeline);
+    try std.testing.expectEqual(h0, p.variants.items[1].pipeline);
+}
+
+test "buildColorBlendState handles depth-only, single, MRT, and >8 clamping" {
+    const p = VulkanPipeline{
+        .pipeline = null,
+        .layout = null,
+        .blend_enable = 1,
+        .src_color_blend_factor = 6,
+        .dst_color_blend_factor = 7,
+        .color_blend_op = 0,
+        .src_alpha_blend_factor = 1,
+        .dst_alpha_blend_factor = 7,
+        .alpha_blend_op = 0,
+    };
+    var buf: [8]c.VkPipelineColorBlendAttachmentState = undefined;
+
+    // Depth-only pass: 0 attachments, null pointer.
+    const depth_only = buildColorBlendState(&p, 0, &buf);
+    try std.testing.expectEqual(@as(u32, 0), depth_only.attachmentCount);
+    try std.testing.expect(depth_only.pAttachments == null);
+
+    // MRT pass with 4 color attachments.
+    const mrt4 = buildColorBlendState(&p, 4, &buf);
+    try std.testing.expectEqual(@as(u32, 4), mrt4.attachmentCount);
+    try std.testing.expect(mrt4.pAttachments != null);
+    for (0..4) |i| {
+        try std.testing.expectEqual(@as(u32, 0xF), mrt4.pAttachments.?[i].colorWriteMask);
+        try std.testing.expectEqual(@as(u32, 1), mrt4.pAttachments.?[i].blendEnable);
+        try std.testing.expectEqual(@as(u32, 6), mrt4.pAttachments.?[i].srcColorBlendFactor);
+        try std.testing.expectEqual(@as(u32, 7), mrt4.pAttachments.?[i].dstColorBlendFactor);
+    }
+
+    // Requests above 8 are clamped to the 8-attachment buffer cap.
+    const clamped = buildColorBlendState(&p, 12, &buf);
+    try std.testing.expectEqual(@as(u32, 8), clamped.attachmentCount);
+    try std.testing.expect(clamped.pAttachments != null);
+}
+
+test "selectDepthStencilState supplies disabled state on depth-bearing passes" {
+    const stencil_state = c.VkPipelineDepthStencilStateCreateInfo{
+        .sType = c.VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+        .depthTestEnable = 0,
+        .depthWriteEnable = 0,
+        .depthCompareOp = c.VK_COMPARE_OP_ALWAYS,
+        .depthBoundsTestEnable = 0,
+        .stencilTestEnable = 1,
+        .front = .{ .failOp = 0, .passOp = 0, .depthFailOp = 0, .compareOp = 0, .compareMask = 0xFF, .writeMask = 0xFF, .reference = 1 },
+        .back = .{ .failOp = 0, .passOp = 0, .depthFailOp = 0, .compareOp = 0, .compareMask = 0xFF, .writeMask = 0xFF, .reference = 1 },
+        .minDepthBounds = 0,
+        .maxDepthBounds = 1,
+    };
+    const disabled_state = defaultDisabledDepthStencilState();
+
+    // Verify disabled state defaults.
+    try std.testing.expectEqual(@as(u32, 0), disabled_state.depthTestEnable);
+    try std.testing.expectEqual(@as(u32, 0), disabled_state.depthWriteEnable);
+    try std.testing.expectEqual(@as(u32, 0), disabled_state.stencilTestEnable);
+
+    // Color-only non-stencil pass -> null.
+    try std.testing.expect(selectDepthStencilState(false, 0, &stencil_state, &disabled_state) == null);
+
+    // Depth-bearing non-stencil pass -> default disabled state (non-null).
+    const depth_ptr = selectDepthStencilState(false, c.VK_FORMAT_D32_SFLOAT, &stencil_state, &disabled_state);
+    try std.testing.expectEqual(@as(?*const anyopaque, @ptrCast(&disabled_state)), depth_ptr);
+
+    // Stencil pipeline -> stencil state.
+    const stencil_ptr = selectDepthStencilState(true, c.VK_FORMAT_D32_SFLOAT_S8_UINT, &stencil_state, &disabled_state);
+    try std.testing.expectEqual(@as(?*const anyopaque, @ptrCast(&stencil_state)), stencil_ptr);
 }
