@@ -613,19 +613,42 @@ pub const VulkanCommandBuffer = struct {
     active_samples: u32 = 1,
     active_color_format: c.VkFormat = 0,
     active_depth_format: c.VkFormat = 0,
+    active_color_attachment_count: u32 = 1,
     has_active_render_pass: bool = false,
+};
+
+pub const PipelineSignature = struct {
+    samples: u32 = 1,
+    color_format: c.VkFormat = c.VK_FORMAT_R8G8B8A8_UNORM,
+    depth_format: c.VkFormat = 0,
+    color_attachment_count: u32 = 1,
+
+    pub fn eql(self: PipelineSignature, other: PipelineSignature) bool {
+        return self.samples == other.samples and
+            self.color_format == other.color_format and
+            self.depth_format == other.depth_format and
+            self.color_attachment_count == other.color_attachment_count;
+    }
+};
+
+pub const PipelineVariant = struct {
+    signature: PipelineSignature,
+    render_pass: c.VkRenderPass,
+    pipeline: c.VkPipeline,
 };
 
 pub const VulkanPipeline = struct {
     pipeline: c.VkPipeline,
     layout: c.VkPipelineLayout,
-    // Creation snapshot used for lazy rebuild in cmdBindPipeline: a Vulkan
-    // pipeline is only compatible with render passes whose attachment
-    // signature (samples, color format, depth format) matches the one it
-    // was created against. ZG_SetMSAA (and offscreen framebuffers) change
-    // that signature, so the stored SPIR-V/blend/vertex state below lets
-    // cmdBindPipeline rebuild just the VkPipeline (reusing `layout`, which
-    // is render-pass independent) when the active signature differs.
+    // Creation snapshot used for lazy variant compilation in cmdBindPipeline:
+    // a Vulkan pipeline is only compatible with render passes whose attachment
+    // signature (samples, color format, depth format, color attachment count)
+    // matches the one it was created against. ZG_SetMSAA, offscreen FBOs, and
+    // MRT passes change that signature, so the stored SPIR-V/blend/vertex
+    // state below lets cmdBindPipeline compile a matching VkPipeline (reusing
+    // `layout`, which is render-pass independent) and cache all compiled
+    // variants in `variants` until destroyPipeline tears them down together
+    // after vkDeviceWaitIdle.
     // vert_spirv/frag_spirv are owned copies (page_allocator), freed by
     // destroyPipeline; null means the pipeline cannot be rebuilt.
     surface: ?*VulkanSurface = null,
@@ -633,6 +656,8 @@ pub const VulkanPipeline = struct {
     msaa_samples: u32 = 1,
     color_format: c.VkFormat = c.VK_FORMAT_R8G8B8A8_UNORM,
     depth_format: c.VkFormat = 0,
+    color_attachment_count: u32 = 1,
+    variants: std.ArrayListUnmanaged(PipelineVariant) = .empty,
     blend_enable: u32 = 0,
     src_color_blend_factor: u32 = 0,
     dst_color_blend_factor: u32 = 0,
@@ -647,6 +672,63 @@ pub const VulkanPipeline = struct {
     stencil: bool = false,
     vert_spirv: ?[]u8 = null,
     frag_spirv: ?[]u8 = null,
+
+    pub fn activeSignature(self: *const VulkanPipeline) PipelineSignature {
+        return .{
+            .samples = self.msaa_samples,
+            .color_format = self.color_format,
+            .depth_format = self.depth_format,
+            .color_attachment_count = self.color_attachment_count,
+        };
+    }
+
+    /// Searches cached variants for `target_sig`. On a hit, swaps the cached
+    /// variant into the active fields (stashing the previously active variant
+    /// in its slot) so no handle is duplicated or destroyed mid-command-buffer.
+    pub fn activateCachedVariant(self: *VulkanPipeline, target_sig: PipelineSignature) bool {
+        for (self.variants.items) |*variant| {
+            if (variant.signature.eql(target_sig)) {
+                const prev = PipelineVariant{
+                    .signature = self.activeSignature(),
+                    .render_pass = self.render_pass,
+                    .pipeline = self.pipeline,
+                };
+                self.pipeline = variant.pipeline;
+                self.render_pass = variant.render_pass;
+                self.msaa_samples = variant.signature.samples;
+                self.color_format = variant.signature.color_format;
+                self.depth_format = variant.signature.depth_format;
+                self.color_attachment_count = variant.signature.color_attachment_count;
+                variant.* = prev;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// Stashes the current active handle in `variants` (without destroying it)
+    /// and promotes `new_pipeline` for `target_sig` to the active slot.
+    pub fn installVariant(
+        self: *VulkanPipeline,
+        allocator: std.mem.Allocator,
+        target_sig: PipelineSignature,
+        target_render_pass: c.VkRenderPass,
+        new_pipeline: c.VkPipeline,
+    ) !void {
+        if (self.pipeline != null) {
+            try self.variants.append(allocator, .{
+                .signature = self.activeSignature(),
+                .render_pass = self.render_pass,
+                .pipeline = self.pipeline,
+            });
+        }
+        self.pipeline = new_pipeline;
+        self.render_pass = target_render_pass;
+        self.msaa_samples = target_sig.samples;
+        self.color_format = target_sig.color_format;
+        self.depth_format = target_sig.depth_format;
+        self.color_attachment_count = target_sig.color_attachment_count;
+    }
 };
 
 pub const StorageBinding = extern struct {

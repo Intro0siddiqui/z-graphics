@@ -647,7 +647,7 @@ pub const c = struct {
         logicOpEnable: u32,
         logicOp: u32,
         attachmentCount: u32,
-        pAttachments: [*]const VkPipelineColorBlendAttachmentState,
+        pAttachments: ?[*]const VkPipelineColorBlendAttachmentState = null,
         blendConstants: [4]f32,
     };
 
