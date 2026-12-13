@@ -983,7 +983,10 @@ fn testMSAA(surface: zgraphics.ZawraGraphicsHandle) void {
     }
     std.debug.print("testMSAA: frame with MSAA=1 OK\n", .{});
 
-    // Enable 4x MSAA and recreate pipeline to match the new MSAA render pass
+    // Enable 4x MSAA and recreate pipeline to match the new MSAA render pass.
+    // Restore 1x on exit (including early returns) so the shared surface is
+    // not left at 4x for subsequent tests.
+    defer _ = zgraphics.ZG_SetMSAA(surface, 1);
     if (!zgraphics.ZG_SetMSAA(surface, 4)) {
         std.debug.print("testMSAA: FAIL - ZG_SetMSAA(4) returned false\n", .{});
         return;
@@ -1721,7 +1724,10 @@ fn testFramebufferWithRenderbuffer(surface: zgraphics.ZawraGraphicsHandle) void 
     };
     defer zgraphics.ZG_DestroyTexture(surface, texture);
 
-    const rb = zgraphics.ZG_CreateRenderbuffer(surface, 37, 64, 64) orelse {
+    // 129 = VK_FORMAT_D24_UNORM_S8_UINT: this renderbuffer is bound as the
+    // depth/stencil attachment, so it must use a depth format (and gets
+    // depth-stencil usage/aspect in createRenderbuffer).
+    const rb = zgraphics.ZG_CreateRenderbuffer(surface, 129, 64, 64) orelse {
         std.debug.print("testFramebufferWithRenderbuffer: FAIL - createRenderbuffer returned null\n", .{});
         return;
     };

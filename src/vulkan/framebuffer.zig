@@ -13,6 +13,28 @@ const VulkanTexture = mod_types.VulkanTexture;
 pub fn createRenderbuffer(surface: *VulkanSurface, format: u32, width: u32, height: u32) ?*Renderbuffer {
     if (builtin.os.tag != .linux) return null;
 
+    // Renderbuffers are also bound as depth/stencil attachments (see
+    // createOffscreenRenderPass), so depth/stencil formats must be created
+    // with depth-stencil usage and aspect instead of color ones. Formats are
+    // Vulkan VkFormat values: 124=D16_UNORM, 126=D32_SFLOAT,
+    // 127=S8_UINT, 128=D16_UNORM_S8_UINT, 129=D24_UNORM_S8_UINT,
+    // 130=D32_SFLOAT_S8_UINT (only some have named constants in c_abi.zig).
+    const has_depth = format == 124 or format == c.VK_FORMAT_D32_SFLOAT or format == 128 or format == c.VK_FORMAT_D24_UNORM_S8_UINT or format == c.VK_FORMAT_D32_SFLOAT_S8_UINT;
+    const has_stencil = format == 127 or format == 128 or format == c.VK_FORMAT_D24_UNORM_S8_UINT or format == c.VK_FORMAT_D32_SFLOAT_S8_UINT;
+    const is_depth_stencil = has_depth or has_stencil;
+    const aspect_mask: u32 = if (has_depth and has_stencil)
+        c.VK_IMAGE_ASPECT_DEPTH_BIT | c.VK_IMAGE_ASPECT_STENCIL_BIT
+    else if (has_depth)
+        c.VK_IMAGE_ASPECT_DEPTH_BIT
+    else if (has_stencil)
+        c.VK_IMAGE_ASPECT_STENCIL_BIT
+    else
+        c.VK_IMAGE_ASPECT_COLOR_BIT;
+    const usage: u32 = if (is_depth_stencil)
+        @as(u32, c.VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)
+    else
+        @as(u32, c.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | c.VK_IMAGE_USAGE_SAMPLED_BIT);
+
     const image_info = std.mem.zeroInit(c.VkImageCreateInfo, .{
         .sType = c.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
         .imageType = c.VK_IMAGE_TYPE_2D,
@@ -22,7 +44,7 @@ pub fn createRenderbuffer(surface: *VulkanSurface, format: u32, width: u32, heig
         .format = format,
         .tiling = c.VK_IMAGE_TILING_OPTIMAL,
         .initialLayout = c.VK_IMAGE_LAYOUT_UNDEFINED,
-        .usage = c.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | c.VK_IMAGE_USAGE_SAMPLED_BIT,
+        .usage = usage,
         .sharingMode = c.VK_SHARING_MODE_EXCLUSIVE,
         .samples = c.VK_SAMPLE_COUNT_1_BIT,
     });
@@ -58,7 +80,7 @@ pub fn createRenderbuffer(surface: *VulkanSurface, format: u32, width: u32, heig
         .image = image,
         .viewType = c.VK_IMAGE_VIEW_TYPE_2D,
         .format = format,
-        .subresourceRange = .{ .aspectMask = c.VK_IMAGE_ASPECT_COLOR_BIT, .baseMipLevel = 0, .levelCount = 1, .baseArrayLayer = 0, .layerCount = 1 },
+        .subresourceRange = .{ .aspectMask = aspect_mask, .baseMipLevel = 0, .levelCount = 1, .baseArrayLayer = 0, .layerCount = 1 },
     });
 
     var view: c.VkImageView = null;
@@ -102,6 +124,11 @@ fn createOffscreenRenderPass(
     var has_depth = false;
 
     if (color_attachment != null) {
+        // The color format is hardcoded because VulkanTexture carries no
+        // VkFormat (only the ZawraGraphicsTextureFormat enum) and textures
+        // created via ZG_CreateTexture are always R8G8B8A8_UNORM; parameterizing
+        // this would need an ABI/struct change. Imported textures whose
+        // VkFormat differs must therefore not be used as color attachments.
         attachments[count] = .{
             .flags = 0,
             .format = c.VK_FORMAT_R8G8B8A8_UNORM,
@@ -135,12 +162,15 @@ fn createOffscreenRenderPass(
     }
     if (count == 0) return null;
 
-    var subpass = std.mem.zeroInit(c.VkSubpassDescription, .{
-        .pipelineBindPoint = c.VK_PIPELINE_BIND_POINT_GRAPHICS,
-        .colorAttachmentCount = if (has_color) @as(u32, 1) else @as(u32, 0),
-        .pColorAttachments = if (has_color) @as([*]const c.VkAttachmentReference, @ptrCast(&color_ref)) else null,
-        .pDepthStencilAttachment = if (has_depth) &depth_ref else null,
-    });
+    var subpass = std.mem.zeroes(c.VkSubpassDescription);
+    subpass.pipelineBindPoint = c.VK_PIPELINE_BIND_POINT_GRAPHICS;
+    subpass.colorAttachmentCount = if (has_color) 1 else 0;
+    if (has_color) {
+        subpass.pColorAttachments = @as([*]const c.VkAttachmentReference, @ptrCast(&color_ref));
+    }
+    if (has_depth) {
+        subpass.pDepthStencilAttachment = &depth_ref;
+    }
     const rp_info = std.mem.zeroInit(c.VkRenderPassCreateInfo, .{
         .sType = c.VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
         .attachmentCount = count,
@@ -210,6 +240,10 @@ pub fn createFramebuffer(surface: *VulkanSurface, color_texture: ?*VulkanTexture
 }
 
 pub fn destroyFramebuffer(surface: *VulkanSurface, framebuffer: *Framebuffer) void {
+    // The framebuffer/render pass may still be referenced by an in-flight
+    // command buffer; drain the device first, matching rebuildFramebuffer
+    // and destroySurface in this codebase.
+    if (surface.device != null) _ = c.vkDeviceWaitIdle(surface.device);
     if (framebuffer.framebuffer != null) c.vkDestroyFramebuffer(surface.device, framebuffer.framebuffer, null);
     if (framebuffer.render_pass != null) c.vkDestroyRenderPass(surface.device, framebuffer.render_pass, null);
     std.heap.page_allocator.destroy(framebuffer);
@@ -223,15 +257,29 @@ pub fn cmdBindFramebuffer(surface: *VulkanSurface, cmd: *VulkanCommandBuffer, fr
         cmd.render_pass_began = false;
     }
 
-    var clear_values: [2]c.VkClearValue = undefined;
+    // clearValueCount must match the attachment count of the render pass
+    // actually begun below. When falling back to surface.render_pass that
+    // pass has 3 attachments with MSAA (color, resolve, depth) or 1 without,
+    // mirroring cmdClearColor in command.zig.
+    var clear_values: [3]c.VkClearValue = undefined;
     var clear_count: u32 = 0;
-    if (framebuffer.color_attachment != null) {
-        clear_values[clear_count] = .{ .color = .{ .float32 = .{ 0, 0, 0, 0 } } };
-        clear_count += 1;
-    }
-    if (framebuffer.depth_stencil_attachment != null) {
-        clear_values[clear_count] = .{ .depthStencil = .{ .depth = 1.0, .stencil = 0 } };
-        clear_count += 1;
+    if (framebuffer.render_pass == null and surface.msaa_samples > 1) {
+        clear_values[0] = .{ .color = .{ .float32 = .{ 0, 0, 0, 0 } } };
+        clear_values[1] = .{ .color = .{ .float32 = .{ 0, 0, 0, 0 } } };
+        clear_values[2] = .{ .depthStencil = .{ .depth = 1.0, .stencil = 0 } };
+        clear_count = 3;
+    } else if (framebuffer.render_pass == null) {
+        clear_values[0] = .{ .color = .{ .float32 = .{ 0, 0, 0, 0 } } };
+        clear_count = 1;
+    } else {
+        if (framebuffer.color_attachment != null) {
+            clear_values[clear_count] = .{ .color = .{ .float32 = .{ 0, 0, 0, 0 } } };
+            clear_count += 1;
+        }
+        if (framebuffer.depth_stencil_attachment != null) {
+            clear_values[clear_count] = .{ .depthStencil = .{ .depth = 1.0, .stencil = 0 } };
+            clear_count += 1;
+        }
     }
     const begin_info = std.mem.zeroInit(c.VkRenderPassBeginInfo, .{
         .sType = c.VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,

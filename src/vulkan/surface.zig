@@ -786,8 +786,57 @@ pub fn recreateSwapchain(surface: *VulkanSurface, new_width: u32, new_height: u3
         &drm_modifier_enabled,
     );
     if (new_offscreen) |offscreen| {
+        // Build the new MSAA targets (and a 1x fallback render pass if they
+        // cannot be created) into locals before destroying anything the
+        // surface still references, mirroring the headless path in setMSAA().
+        // A failure below then leaves the old framebuffer/render pass/MSAA
+        // targets untouched instead of dangling destroyed handles.
+        var new_msaa = MsaaTargets{};
+        var new_render_pass = surface.render_pass;
+        var new_msaa_samples = surface.msaa_samples;
+        if (surface.msaa_samples > 1) {
+            new_msaa = createMsaaTargets(surface.physical_device, surface.device, width, height, surface.msaa_samples);
+            if (new_msaa.color_view == null or new_msaa.depth_view == null) {
+                destroyMsaaTargets(surface.device, &new_msaa);
+                const fallback_rp = createMainRenderPass(surface.device, 1);
+                if (fallback_rp == null) {
+                    std.debug.print("[Z-GRAPHICS] recreateSwapchain: fallback 1x render pass creation failed\n", .{});
+                    var discarded = offscreen;
+                    destroyOffscreenImage(surface.device, &discarded);
+                    return false;
+                }
+                new_render_pass = fallback_rp;
+                new_msaa_samples = 1;
+            }
+        }
+
+        const new_framebuffer = createOffscreenFramebuffer(
+            surface.device,
+            new_render_pass,
+            offscreen.view,
+            width,
+            height,
+            new_msaa.color_view,
+            new_msaa.depth_view,
+        );
+        if (new_framebuffer == null) {
+            std.debug.print("[Z-GRAPHICS] recreateSwapchain: could not recreate the offscreen framebuffer\n", .{});
+            destroyMsaaTargets(surface.device, &new_msaa);
+            if (new_render_pass != null and new_render_pass != surface.render_pass) {
+                c.vkDestroyRenderPass(surface.device, new_render_pass, null);
+            }
+            var discarded = offscreen;
+            destroyOffscreenImage(surface.device, &discarded);
+            return false;
+        }
+
+        // All new resources exist; now destroy the old ones (nulling each
+        // handle immediately after destroying it) and swap them in.
+        if (surface.framebuffer != null) {
+            c.vkDestroyFramebuffer(surface.device, surface.framebuffer, null);
+            surface.framebuffer = null;
+        }
         var old_offscreen = OffscreenImage{ .image = surface.image, .memory = surface.image_memory, .view = surface.image_view };
-        if (surface.framebuffer != null) c.vkDestroyFramebuffer(surface.device, surface.framebuffer, null);
         destroyOffscreenImage(surface.device, &old_offscreen);
 
         surface.image = offscreen.image;
@@ -811,44 +860,21 @@ pub fn recreateSwapchain(surface: *VulkanSurface, new_width: u32, new_height: u3
         surface.msaa_depth_memory = null;
         surface.msaa_depth_view = null;
 
-        if (surface.msaa_samples > 1) {
-            var msaa = createMsaaTargets(surface.physical_device, surface.device, width, height, surface.msaa_samples);
-            if (msaa.color_view == null or msaa.depth_view == null) {
-                destroyMsaaTargets(surface.device, &msaa);
-                const fallback_rp = createMainRenderPass(surface.device, 1);
-                if (fallback_rp == null) {
-                    std.debug.print("[Z-GRAPHICS] recreateSwapchain: fallback 1x render pass creation failed\n", .{});
-                    return false;
-                }
-                if (surface.render_pass != null) c.vkDestroyRenderPass(surface.device, surface.render_pass, null);
-                surface.render_pass = fallback_rp;
-                surface.msaa_samples = 1;
-            } else {
-                surface.msaa_color_image = msaa.color_image;
-                surface.msaa_color_memory = msaa.color_memory;
-                surface.msaa_color_view = msaa.color_view;
-                surface.msaa_depth_image = msaa.depth_image;
-                surface.msaa_depth_memory = msaa.depth_memory;
-                surface.msaa_depth_view = msaa.depth_view;
-            }
+        if (new_render_pass != surface.render_pass) {
+            if (surface.render_pass != null) c.vkDestroyRenderPass(surface.device, surface.render_pass, null);
+            surface.render_pass = new_render_pass;
         }
-
-        surface.framebuffer = createOffscreenFramebuffer(
-            surface.device,
-            surface.render_pass,
-            surface.image_view,
-            width,
-            height,
-            surface.msaa_color_view,
-            surface.msaa_depth_view,
-        );
+        surface.msaa_samples = new_msaa_samples;
+        surface.msaa_color_image = new_msaa.color_image;
+        surface.msaa_color_memory = new_msaa.color_memory;
+        surface.msaa_color_view = new_msaa.color_view;
+        surface.msaa_depth_image = new_msaa.depth_image;
+        surface.msaa_depth_memory = new_msaa.depth_memory;
+        surface.msaa_depth_view = new_msaa.depth_view;
+        surface.framebuffer = new_framebuffer;
 
         surface.width = width;
         surface.height = height;
-        if (surface.framebuffer == null) {
-            std.debug.print("[Z-GRAPHICS] recreateSwapchain: could not recreate the offscreen framebuffer\n", .{});
-            return false;
-        }
     } else {
         std.debug.print("[Z-GRAPHICS] recreateSwapchain: could not recreate the offscreen render target\n", .{});
         return false;
@@ -885,6 +911,9 @@ pub fn setMSAA(surface: *VulkanSurface, samples: u32) bool {
         surface.render_pass = new_render_pass;
         surface.msaa_samples = clamped;
         if (!recreateSwapchain(surface, surface.width, surface.height)) {
+            // recreateSwapchain builds new resources into locals first, so on
+            // failure the old framebuffer/MSAA targets are still valid against
+            // old_rp; only the not-yet-committed new_render_pass needs freeing.
             const current_rp = surface.render_pass;
             surface.render_pass = old_rp;
             surface.msaa_samples = old_samples;
@@ -893,7 +922,33 @@ pub fn setMSAA(surface: *VulkanSurface, samples: u32) bool {
             }
             return false;
         }
-        if (old_rp != null) c.vkDestroyRenderPass(surface.device, old_rp, null);
+        if (surface.msaa_samples != clamped) {
+            // recreateSwapchain silently downgraded to 1x (MSAA target creation
+            // failed): the requested sample count was not achieved, so report
+            // failure instead of success. Roll back by recreating against the
+            // old render pass/samples; if that fails early (old framebuffer
+            // still bound to the downgraded 1x pass) or downgrades again
+            // (old_rp already destroyed by the fallback), fall back to the
+            // consistent downgraded state.
+            const downgraded_rp = surface.render_pass;
+            surface.render_pass = old_rp;
+            surface.msaa_samples = old_samples;
+            if (recreateSwapchain(surface, surface.width, surface.height) and surface.msaa_samples == old_samples) {
+                if (downgraded_rp != null and downgraded_rp != surface.render_pass) {
+                    c.vkDestroyRenderPass(surface.device, downgraded_rp, null);
+                }
+            } else if (surface.render_pass == old_rp) {
+                surface.render_pass = downgraded_rp;
+                surface.msaa_samples = 1;
+                if (old_rp != null) c.vkDestroyRenderPass(surface.device, old_rp, null);
+            } else {
+                if (downgraded_rp != null and downgraded_rp != surface.render_pass) {
+                    c.vkDestroyRenderPass(surface.device, downgraded_rp, null);
+                }
+            }
+            return false;
+        }
+        if (old_rp != null and old_rp != surface.render_pass) c.vkDestroyRenderPass(surface.device, old_rp, null);
         return true;
     }
 
@@ -922,8 +977,14 @@ pub fn setMSAA(surface: *VulkanSurface, samples: u32) bool {
         return false;
     }
 
-    if (surface.framebuffer != null) c.vkDestroyFramebuffer(surface.device, surface.framebuffer, null);
-    if (surface.render_pass != null) c.vkDestroyRenderPass(surface.device, surface.render_pass, null);
+    if (surface.framebuffer != null) {
+        c.vkDestroyFramebuffer(surface.device, surface.framebuffer, null);
+        surface.framebuffer = null;
+    }
+    if (surface.render_pass != null) {
+        c.vkDestroyRenderPass(surface.device, surface.render_pass, null);
+        surface.render_pass = null;
+    }
     var old_msaa = MsaaTargets{
         .color_image = surface.msaa_color_image,
         .color_memory = surface.msaa_color_memory,

@@ -83,19 +83,30 @@ pub fn resize(state: *CompositorState, new_width: u32, new_height: u32) bool {
     const old_surface = state.surface orelse return false;
     if (new_width == 0 or new_height == 0) return false;
 
+    // Only treat the surface as windowed when it actually has a window:
+    // forcing this on macOS broke resizing headless (window == null) Metal
+    // surfaces by skipping the recreate-surface path below.
     const is_windowed = if (builtin.os.tag == .linux) blk: {
         const vk_surface: *const zg.ZawraGraphicsSurface = @ptrCast(@alignCast(old_surface));
         break :blk vk_surface.window != null and vk_surface.swapchain != null;
-    } else if (builtin.os.tag == .macos) true else false;
+    } else if (builtin.os.tag == .macos) blk: {
+        const metal_surface: *const zg.ZawraGraphicsSurface = @ptrCast(@alignCast(old_surface));
+        break :blk metal_surface.window != null;
+    } else false;
 
     if (is_windowed) {
         if (builtin.os.tag == .linux) {
             if (!zg.recreateSwapchainChecked(old_surface, new_width, new_height)) return false;
+            // Read back the clamped extent the driver actually granted.
+            const vk_surface: *const zg.ZawraGraphicsSurface = @ptrCast(@alignCast(old_surface));
+            state.width = vk_surface.width;
+            state.height = vk_surface.height;
         } else {
             zg.ZG_RecreateSwapchain(old_surface, new_width, new_height);
+            const metal_surface: *const zg.ZawraGraphicsSurface = @ptrCast(@alignCast(old_surface));
+            state.width = metal_surface.width;
+            state.height = metal_surface.height;
         }
-        state.width = new_width;
-        state.height = new_height;
         return true;
     }
 
@@ -114,6 +125,12 @@ pub fn resize(state: *CompositorState, new_width: u32, new_height: u32) bool {
     state.surface = new_surface;
     state.width = new_width;
     state.height = new_height;
+    if (builtin.os.tag == .linux or builtin.os.tag == .macos) {
+        // Read back the size the backend actually created the surface at.
+        const new_surf: *const zg.ZawraGraphicsSurface = @ptrCast(@alignCast(new_surface));
+        if (new_surf.width != 0) state.width = new_surf.width;
+        if (new_surf.height != 0) state.height = new_surf.height;
+    }
 
     const vert = shaders.vert;
     const frag = shaders.frag;
