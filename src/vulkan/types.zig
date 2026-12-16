@@ -218,6 +218,11 @@ pub fn createOffscreenImage(
     export_handle_type: u32,
     drm_modifier_enabled: *bool,
 ) ?OffscreenImage {
+    // vkCreateImage requires a non-zero extent; fail before any Vulkan call.
+    if (width == 0 or height == 0) {
+        std.debug.print("[Z-GRAPHICS] createOffscreenImage: refusing zero extent {}x{}\n", .{ width, height });
+        return null;
+    }
     const drm_modifiers = [_]u64{c.DRM_FORMAT_MOD_LINEAR};
     var modifier_list_info = std.mem.zeroInit(c.VkImageDrmFormatModifierListCreateInfoEXT, .{
         .sType = c.VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_LIST_CREATE_INFO_EXT,
@@ -359,6 +364,13 @@ pub fn createMsaaTargets(
     samples: u32,
 ) MsaaTargets {
     var targets = MsaaTargets{};
+    // vkCreateImage requires a non-zero extent. Returning the empty targets
+    // is this function's failure sentinel: callers check color_view/depth_view
+    // for null and fall back to 1x (or fail) without touching Vulkan.
+    if (width == 0 or height == 0) {
+        std.debug.print("[Z-GRAPHICS] createMsaaTargets: refusing zero extent {}x{}\n", .{ width, height });
+        return targets;
+    }
 
     const color_info = std.mem.zeroInit(c.VkImageCreateInfo, .{
         .sType = c.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
@@ -454,6 +466,12 @@ pub fn createOffscreenFramebuffer(
     msaa_color_view: c.VkImageView,
     msaa_depth_view: c.VkImageView,
 ) c.VkFramebuffer {
+    // vkCreateFramebuffer requires a non-zero extent; null is this function's
+    // failure sentinel and every caller already handles it.
+    if (width == 0 or height == 0) {
+        std.debug.print("[Z-GRAPHICS] createOffscreenFramebuffer: refusing zero extent {}x{}\n", .{ width, height });
+        return null;
+    }
     var attachments: [3]c.VkImageView = undefined;
     var attachment_count: u32 = undefined;
     if (msaa_color_view != null and msaa_depth_view != null) {

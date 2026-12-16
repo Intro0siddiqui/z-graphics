@@ -123,6 +123,14 @@ pub fn getDeviceProperty(handle: *VulkanSurface, name: u32) u32 {
 }
 
 pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurface {
+    // A zero extent can never produce a valid image/swapchain. The windowed
+    // path below clamps against the surface capabilities, but the headless
+    // (window == null) path skips that clamping and would otherwise pass a
+    // zero extent straight to vkCreateImage. Fail before any Vulkan call.
+    if (width == 0 or height == 0) {
+        std.debug.print("[Z-GRAPHICS] createSurface: refusing zero extent {}x{}\n", .{ width, height });
+        return null;
+    }
     if (builtin.os.tag != .linux) return null;
     return blk: {
         const app_info = std.mem.zeroInit(c.VkApplicationInfo, .{
@@ -694,6 +702,12 @@ pub fn present(surface: *VulkanSurface) void {
 }
 
 pub fn recreateSwapchain(surface: *VulkanSurface, new_width: u32, new_height: u32) bool {
+    // Reject a zero extent before any Vulkan call (mirrors createSurface);
+    // returning false leaves the existing swapchain/render target untouched.
+    if (new_width == 0 or new_height == 0) {
+        std.debug.print("[Z-GRAPHICS] recreateSwapchain: refusing zero extent {}x{}\n", .{ new_width, new_height });
+        return false;
+    }
     if (builtin.os.tag != .linux) return false;
     if (surface.device == null or surface.swapchain == null) return false;
 
