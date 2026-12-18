@@ -289,8 +289,8 @@ fn keyboard_key(data: ?*anyopaque, keyboard: ?*wl.wl_keyboard, serial: u32, time
 
     var modifiers: u32 = 0;
     if (state.shift_pressed) modifiers |= (1 << 0); // bit 0 = Shift
-    if (state.alt_pressed) modifiers |= (1 << 1);   // bit 1 = Alt
-    if (state.ctrl_pressed) modifiers |= (1 << 2);  // bit 2 = Ctrl
+    if (state.alt_pressed) modifiers |= (1 << 1); // bit 1 = Alt
+    if (state.ctrl_pressed) modifiers |= (1 << 2); // bit 2 = Ctrl
 
     if (global_keyboard_callback) |cb| {
         cb(key, key_state, modifiers);
@@ -699,4 +699,54 @@ pub fn dispatchEvents(state: *WaylandWindowState) void {
     }
 
     tickKeyRepeat(state);
+}
+
+pub fn setChildSurfaceDesync(subsurface: ?*anyopaque) void {
+    if (builtin.is_test) return;
+    const sub_ptr = subsurface orelse return;
+    const sub: *wl.wl_subsurface = @ptrCast(sub_ptr);
+    wl.wl_subsurface_set_desync(sub);
+}
+
+pub fn setChildSurfacePassthroughInput(compositor: ?*anyopaque, child_surface: ?*anyopaque) void {
+    if (builtin.is_test) return;
+    const comp_ptr = compositor orelse return;
+    const surf_ptr = child_surface orelse return;
+    const comp: *wl.wl_compositor = @ptrCast(comp_ptr);
+    const surf: *wl.wl_surface = @ptrCast(surf_ptr);
+    const region = wl.wl_compositor_create_region(comp) orelse return;
+    wl.wl_surface_set_input_region(surf, region);
+    wl.wl_surface_commit(surf);
+    wl.wl_region_destroy(region);
+}
+
+pub fn showChildSurface(subsurface: ?*anyopaque, parent_surface: ?*anyopaque, x: i32, y: i32) void {
+    if (builtin.is_test) return;
+    const sub_ptr = subsurface orelse return;
+    const sub: *wl.wl_subsurface = @ptrCast(sub_ptr);
+    wl.wl_subsurface_set_desync(sub);
+    wl.wl_subsurface_set_position(sub, x, y);
+    if (parent_surface) |parent_ptr| {
+        const parent: *wl.wl_surface = @ptrCast(parent_ptr);
+        wl.wl_subsurface_place_above(sub, parent);
+        wl.wl_surface_commit(parent);
+    }
+}
+
+pub fn hideChildSurface(subsurface: ?*anyopaque, parent_surface: ?*anyopaque) void {
+    if (builtin.is_test) return;
+    const sub_ptr = subsurface orelse return;
+    const parent_ptr = parent_surface orelse return;
+    const sub: *wl.wl_subsurface = @ptrCast(sub_ptr);
+    const parent: *wl.wl_surface = @ptrCast(parent_ptr);
+    wl.wl_subsurface_place_below(sub, parent);
+    wl.wl_surface_commit(parent);
+}
+
+pub fn detachChildSurface(child_surface: ?*anyopaque) void {
+    if (builtin.is_test) return;
+    const surf_ptr = child_surface orelse return;
+    const surf: *wl.wl_surface = @ptrCast(surf_ptr);
+    wl.wl_surface_attach(surf, null, 0, 0);
+    wl.wl_surface_commit(surf);
 }

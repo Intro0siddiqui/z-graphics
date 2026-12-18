@@ -7,6 +7,12 @@ const vulkan = if (builtin.os.tag == .linux) @import("vulkan.zig") else struct {
 const macos_metal = if (builtin.os.tag == .macos) @import("macos_metal.zig") else struct {};
 const windows_d3d12 = if (builtin.os.tag == .windows) @import("windows_d3d12.zig") else struct {};
 const compositor = @import("renderer.zig");
+pub const platform = @import("platform.zig");
+pub const setChildSurfaceDesync = platform.setChildSurfaceDesync;
+pub const setChildSurfacePassthroughInput = platform.setChildSurfacePassthroughInput;
+pub const showChildSurface = platform.showChildSurface;
+pub const hideChildSurface = platform.hideChildSurface;
+pub const detachChildSurface = platform.detachChildSurface;
 
 export fn _force_zgraphics_exports() void {
     _ = compositor.ZG_CompositorInitialize;
@@ -22,6 +28,11 @@ export fn _force_zgraphics_exports() void {
     _ = ZG_GetWaylandSurface;
     _ = ZG_GetWaylandSubcompositor;
     _ = ZG_GetWaylandCompositor;
+    _ = ZG_SetChildSurfaceDesync;
+    _ = ZG_SetChildSurfacePassthroughInput;
+    _ = ZG_ShowChildSurface;
+    _ = ZG_HideChildSurface;
+    _ = ZG_DetachChildSurface;
 }
 
 /// The internal structure representing a graphics surface.
@@ -239,9 +250,9 @@ pub export fn ZG_CreateWindow(width: u32, height: u32) ?ZawraGraphicsHandle {
 
 pub export fn ZG_DestroyWindow(window: ?ZawraGraphicsHandle) void {
     if (window == null) return;
-    if (builtin.os.tag == .linux) {
-        const platform = @import("platform/linux.zig");
-        platform.destroyWindow(@ptrCast(@alignCast(window)));
+    if (builtin.os.tag == .linux and !builtin.abi.isAndroid()) {
+        const linux_platform = @import("platform/linux.zig");
+        linux_platform.destroyWindow(@ptrCast(@alignCast(window)));
     }
     if (builtin.os.tag == .macos) macos_metal.destroyWindow(@ptrCast(window));
 }
@@ -287,6 +298,26 @@ pub export fn ZG_GetWaylandSubcompositor(window: ?ZawraGraphicsHandle) ?*anyopaq
 pub export fn ZG_GetWaylandCompositor(window: ?ZawraGraphicsHandle) ?*anyopaque {
     if (builtin.os.tag == .linux) return vulkan.getWaylandCompositor(window);
     return null;
+}
+
+pub export fn ZG_SetChildSurfaceDesync(subsurface: ?*anyopaque) void {
+    platform.setChildSurfaceDesync(subsurface);
+}
+
+pub export fn ZG_SetChildSurfacePassthroughInput(wl_compositor: ?*anyopaque, child_surface: ?*anyopaque) void {
+    platform.setChildSurfacePassthroughInput(wl_compositor, child_surface);
+}
+
+pub export fn ZG_ShowChildSurface(subsurface: ?*anyopaque, parent_surface: ?*anyopaque, x: i32, y: i32) void {
+    platform.showChildSurface(subsurface, parent_surface, x, y);
+}
+
+pub export fn ZG_HideChildSurface(subsurface: ?*anyopaque, parent_surface: ?*anyopaque) void {
+    platform.hideChildSurface(subsurface, parent_surface);
+}
+
+pub export fn ZG_DetachChildSurface(child_surface: ?*anyopaque) void {
+    platform.detachChildSurface(child_surface);
 }
 
 pub const ZawraGraphicsTextureFormat = enum(u32) {

@@ -61,3 +61,28 @@ pub fn getWaylandCompositor(window: ?*anyopaque) ?*anyopaque {
     if (!is_desktop_linux) return null;
     return platform.getWlCompositor(window);
 }
+
+pub fn setChildSurfaceDesync(subsurface: ?*anyopaque) void {
+    if (!is_desktop_linux) return;
+    platform.setChildSurfaceDesync(subsurface);
+}
+
+pub fn setChildSurfacePassthroughInput(compositor: ?*anyopaque, child_surface: ?*anyopaque) void {
+    if (!is_desktop_linux) return;
+    platform.setChildSurfacePassthroughInput(compositor, child_surface);
+}
+
+pub fn showChildSurface(subsurface: ?*anyopaque, parent_surface: ?*anyopaque, x: i32, y: i32) void {
+    if (!is_desktop_linux) return;
+    platform.showChildSurface(subsurface, parent_surface, x, y);
+}
+
+pub fn hideChildSurface(subsurface: ?*anyopaque, parent_surface: ?*anyopaque) void {
+    if (!is_desktop_linux) return;
+    platform.hideChildSurface(subsurface, parent_surface);
+}
+
+pub fn detachChildSurface(child_surface: ?*anyopaque) void {
+    if (!is_desktop_linux) return;
+    platform.detachChildSurface(child_surface);
+}

@@ -48,6 +48,11 @@ pub const getWaylandDisplay = window.getWaylandDisplay;
 pub const getWaylandSurface = window.getWaylandSurface;
 pub const getWaylandSubcompositor = window.getWaylandSubcompositor;
 pub const getWaylandCompositor = window.getWaylandCompositor;
+pub const setChildSurfaceDesync = window.setChildSurfaceDesync;
+pub const setChildSurfacePassthroughInput = window.setChildSurfacePassthroughInput;
+pub const showChildSurface = window.showChildSurface;
+pub const hideChildSurface = window.hideChildSurface;
+pub const detachChildSurface = window.detachChildSurface;
 
 // surface
 pub const getDeviceProperty = surface.getDeviceProperty;

@@ -97,3 +97,23 @@ pub fn getWlCompositor(window: ?*anyopaque) ?*anyopaque {
     }
     return null;
 }
+
+pub fn setChildSurfaceDesync(subsurface: ?*anyopaque) void {
+    wayland.setChildSurfaceDesync(subsurface);
+}
+
+pub fn setChildSurfacePassthroughInput(compositor: ?*anyopaque, child_surface: ?*anyopaque) void {
+    wayland.setChildSurfacePassthroughInput(compositor, child_surface);
+}
+
+pub fn showChildSurface(subsurface: ?*anyopaque, parent_surface: ?*anyopaque, x: i32, y: i32) void {
+    wayland.showChildSurface(subsurface, parent_surface, x, y);
+}
+
+pub fn hideChildSurface(subsurface: ?*anyopaque, parent_surface: ?*anyopaque) void {
+    wayland.hideChildSurface(subsurface, parent_surface);
+}
+
+pub fn detachChildSurface(child_surface: ?*anyopaque) void {
+    wayland.detachChildSurface(child_surface);
+}

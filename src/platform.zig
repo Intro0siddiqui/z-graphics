@@ -1,0 +1,52 @@
+//! Cross-platform window and child-surface management helpers.
+const builtin = @import("builtin");
+
+const backend = if (builtin.is_test)
+    @import("platform/stub.zig")
+else if (builtin.os.tag == .linux and !builtin.abi.isAndroid())
+    @import("platform/linux.zig")
+else if (builtin.os.tag == .linux and builtin.abi.isAndroid())
+    @import("platform/android.zig")
+else
+    @import("platform/stub.zig");
+
+pub fn setChildSurfaceDesync(subsurface: ?*anyopaque) void {
+    backend.setChildSurfaceDesync(subsurface);
+}
+
+pub fn setChildSurfacePassthroughInput(compositor: ?*anyopaque, child_surface: ?*anyopaque) void {
+    backend.setChildSurfacePassthroughInput(compositor, child_surface);
+}
+
+pub fn showChildSurface(subsurface: ?*anyopaque, parent_surface: ?*anyopaque, x: i32, y: i32) void {
+    backend.showChildSurface(subsurface, parent_surface, x, y);
+}
+
+pub fn hideChildSurface(subsurface: ?*anyopaque, parent_surface: ?*anyopaque) void {
+    backend.hideChildSurface(subsurface, parent_surface);
+}
+
+pub fn detachChildSurface(child_surface: ?*anyopaque) void {
+    backend.detachChildSurface(child_surface);
+}
+
+test "child-surface helpers handle null pointers safely" {
+    setChildSurfaceDesync(null);
+    setChildSurfacePassthroughInput(null, null);
+    showChildSurface(null, null, 0, 0);
+    hideChildSurface(null, null);
+    detachChildSurface(null);
+}
+
+test "child-surface helpers accept non-null opaque handles in test mode" {
+    var dummy_a: u8 = 0;
+    var dummy_b: u8 = 0;
+    const ptr_a: ?*anyopaque = @ptrCast(&dummy_a);
+    const ptr_b: ?*anyopaque = @ptrCast(&dummy_b);
+    setChildSurfaceDesync(ptr_a);
+    setChildSurfacePassthroughInput(ptr_a, ptr_b);
+    showChildSurface(ptr_a, ptr_b, 16, 48);
+    showChildSurface(ptr_a, null, 0, 0);
+    hideChildSurface(ptr_a, ptr_b);
+    detachChildSurface(ptr_a);
+}
