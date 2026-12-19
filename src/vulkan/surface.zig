@@ -185,7 +185,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
         const physical_device = devices[0];
 
         const max_msaa = getMaxMSAASamples(physical_device);
-        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] createSurface: max MSAA samples={}\n", .{max_msaa});
+        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] createSurface: max MSAA samples={}\n", .{max_msaa});
 
         var queue_family_count: u32 = 0;
         c.vkGetPhysicalDeviceQueueFamilyProperties(physical_device, &queue_family_count, null);
@@ -253,7 +253,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
             ycbcr_enabled = true;
         } else {
             // Tier 2: Fallback without VK_EXT_image_drm_format_modifier (uses VK_IMAGE_TILING_LINEAR for offscreen surfaces)
-            if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] createSurface: Tier 1 failed, trying fallback without drm_format_modifier\n", .{});
+            if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] createSurface: Tier 1 failed, trying fallback without drm_format_modifier\n", .{});
             const fallback_dmabuf_extensions = [_][*:0]const u8{
                 "VK_KHR_external_memory",
                 "VK_KHR_external_memory_fd",
@@ -277,7 +277,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
             } else {
                 // Tier 3: OPAQUE_FD external memory only (e.g. NVIDIA, which
                 // does not advertise VK_EXT_external_memory_dma_buf).
-                if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] createSurface: Tier 2 failed, trying opaque-fd external memory\n", .{});
+                if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] createSurface: Tier 2 failed, trying opaque-fd external memory\n", .{});
                 const opaque_fd_extensions = [_][*:0]const u8{
                     "VK_KHR_external_memory",
                     "VK_KHR_external_memory_fd",
@@ -299,7 +299,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
                     ycbcr_enabled = true;
                 } else {
                     // Tier 4: Swapchain + YCbCr only (no external memory)
-                    if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] createSurface: Tier 3 failed, trying swapchain + ycbcr\n", .{});
+                    if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] createSurface: Tier 3 failed, trying swapchain + ycbcr\n", .{});
                     const ycbcr_extensions = [_][*:0]const u8{
                         "VK_KHR_swapchain",
                         "VK_KHR_sampler_ycbcr_conversion",
@@ -316,7 +316,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
                         ycbcr_enabled = true;
                     } else {
                         // Tier 5: No extensions
-                        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] createSurface: Tier 4 failed, trying no extensions\n", .{});
+                        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] createSurface: Tier 4 failed, trying no extensions\n", .{});
                         const fallback_create_info = std.mem.zeroInit(c.VkDeviceCreateInfo, .{
                             .sType = c.VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
                             .queueCreateInfoCount = 1,
@@ -333,7 +333,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
                 }
             }
         }
-        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] createSurface: external_memory={}, dmabuf={}, drm_modifier={}, ycbcr={}\n", .{ external_memory_enabled, dmabuf_enabled, drm_modifier_enabled, ycbcr_enabled });
+        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] createSurface: external_memory={}, dmabuf={}, drm_modifier={}, ycbcr={}\n", .{ external_memory_enabled, dmabuf_enabled, drm_modifier_enabled, ycbcr_enabled });
 
         var graphics_queue: c.VkQueue = null;
         c.vkGetDeviceQueue(device, graphics_family.?, 0, &graphics_queue);
@@ -428,7 +428,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
                 destroyMsaaTargets(device, &msaa);
                 surface_msaa_samples = 1;
             }
-            if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] createSurface: MSAA samples={}, color_view={any}, depth_view={any}\n", .{ surface_msaa_samples, msaa.color_view, msaa.depth_view });
+            if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] createSurface: MSAA samples={}, color_view={any}, depth_view={any}\n", .{ surface_msaa_samples, msaa.color_view, msaa.depth_view });
         }
         const msaa_color_image = msaa.color_image;
         const msaa_color_memory = msaa.color_memory;
@@ -552,7 +552,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
             break :blk null;
         };
 
-        var swapchain_images: [MAX_SWAPCHAIN_IMAGES]c.VkImage = .{null} ** MAX_SWAPCHAIN_IMAGES;
+        var swapchain_images: [MAX_SWAPCHAIN_IMAGES]c.VkImage = @splat(null);
         var image_count: u32 = 0;
         var image_available_semaphore: c.VkSemaphore = null;
         var render_finished_semaphore: c.VkSemaphore = null;
@@ -772,7 +772,7 @@ pub fn recreateSwapchain(surface: *VulkanSurface, new_width: u32, new_height: u3
     surface.swapchain = new_swapchain;
     surface.swapchain_format = format_choice.format;
     surface.swapchain_color_space = format_choice.color_space;
-    surface.swapchain_images = .{null} ** MAX_SWAPCHAIN_IMAGES;
+    surface.swapchain_images = @splat(null);
 
     var new_image_count: u32 = 0;
     _ = c.vkGetSwapchainImagesKHR(surface.device, new_swapchain, &new_image_count, null);

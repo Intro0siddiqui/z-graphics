@@ -20,9 +20,9 @@ pub fn createMRTSurface(surface: *VulkanSurface, width: u32, height: u32, attach
     const count = @min(attachment_count, @as(u32, 8));
     if (count == 0) return null;
 
-    var color_images: [8]c.VkImage = .{null} ** 8;
-    var color_memories: [8]c.VkDeviceMemory = .{null} ** 8;
-    var color_views: [8]c.VkImageView = .{null} ** 8;
+    var color_images: [8]c.VkImage = @splat(null);
+    var color_memories: [8]c.VkDeviceMemory = @splat(null);
+    var color_views: [8]c.VkImageView = @splat(null);
 
     for (0..count) |i| {
         const image_info = std.mem.zeroInit(c.VkImageCreateInfo, .{

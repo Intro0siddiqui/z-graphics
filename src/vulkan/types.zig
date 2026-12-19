@@ -159,11 +159,11 @@ pub fn submitAndWait(surface: *VulkanSurface, cmd: c.VkCommandBuffer) bool {
     });
     const submit_result = c.vkQueueSubmit(surface.graphics_queue, 1, @as([*]const c.VkSubmitInfo, @ptrCast(&submit_info)), surface.fence);
     if (submit_result != c.VK_SUCCESS) {
-        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] submitAndWait: vkQueueSubmit failed result={d}\n", .{submit_result});
+        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] submitAndWait: vkQueueSubmit failed result={d}\n", .{submit_result});
         return false;
     }
     const wait_result = c.vkWaitForFences(surface.device, 1, @as([*]const c.VkFence, @ptrCast(&surface.fence)), c.VK_TRUE, std.math.maxInt(u64));
-    if (wait_result != c.VK_SUCCESS and builtin.mode == .Debug) {
+    if (wait_result != c.VK_SUCCESS and builtin.mode == .debug) {
         std.debug.print("[Z-GRAPHICS] submitAndWait: vkWaitForFences failed result={d}\n", .{wait_result});
     }
     return wait_result == c.VK_SUCCESS;
@@ -619,8 +619,8 @@ pub const VulkanCommandBuffer = struct {
     current_layer: LayerState = .{},
     current_descriptor_set: c.VkDescriptorSet = null,
     last_descriptor_set: c.VkDescriptorSet = null,
-    last_bound_buffers: [16]?*VulkanBuffer = [_]?*VulkanBuffer{null} ** 16,
-    last_bound_offsets: [16]u64 = [_]u64{0} ** 16,
+    last_bound_buffers: [16]?*VulkanBuffer = @splat(null),
+    last_bound_offsets: [16]u64 = @splat(0),
     // Render pass currently begun on this command buffer, if any. Set by the
     // begin sites (cmdClearColor/cmdClearAttachments, cmdBindFramebuffer,
     // MRT/stencil begins) so cmdBindPipeline can tell whether a pipeline is

@@ -20,6 +20,7 @@ pub fn build(b: *std.Build) void {
     lib_mod.link_libc = true;
     lib_mod.addImport("lib", lib_mod);
 
+    var wayland_mod: ?*std.Build.Module = null;
     if (target.result.os.tag == .linux and !target.result.abi.isAndroid()) {
         lib_mod.addIncludePath(b.path("src/platform"));
         lib_mod.addCSourceFile(.{
@@ -27,6 +28,20 @@ pub fn build(b: *std.Build) void {
             .flags = &.{},
         });
         lib_mod.linkSystemLibrary("wayland-client", .{});
+
+        const wayland_header = b.addWriteFiles().add("wayland_all.h",
+            \\#include <wayland-client.h>
+            \\#include "xdg-shell-client-protocol.h"
+        );
+        const wayland_c = b.addTranslateC(.{
+            .root_source_file = wayland_header,
+            .target = target,
+            .optimize = optimize,
+        });
+        wayland_c.addIncludePath(b.path("src/platform"));
+        const wm = wayland_c.createModule();
+        wayland_mod = wm;
+        lib_mod.addImport("wayland_c", wm);
     }
 
     // Build the static library
@@ -92,6 +107,10 @@ pub fn build(b: *std.Build) void {
         smoke_test.root_module.linkSystemLibrary("dxgi", .{});
         smoke_test.root_module.linkSystemLibrary("user32", .{});
         smoke_test.root_module.linkSystemLibrary("kernel32", .{});
+    }
+
+    if (wayland_mod) |wm| {
+        smoke_test.root_module.addImport("wayland_c", wm);
     }
 
     smoke_test.root_module.addImport("lib", lib_mod);

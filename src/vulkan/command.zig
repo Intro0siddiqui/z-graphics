@@ -22,14 +22,14 @@ pub fn beginCommandBuffer(surface: *VulkanSurface) ?*VulkanCommandBuffer {
 
     if (surface.swapchain != null) {
         var acquire_result = c.vkAcquireNextImageKHR(surface.device, surface.swapchain, std.math.maxInt(u64), surface.image_available_semaphore, null, &surface.image_index);
-        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] vkAcquireNextImageKHR result={} image_index={}\n", .{ acquire_result, surface.image_index });
+        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] vkAcquireNextImageKHR result={} image_index={}\n", .{ acquire_result, surface.image_index });
         if (acquire_result == 1000001003 or acquire_result == -1000001000) { // VK_SUBOPTIMAL_KHR or VK_ERROR_OUT_OF_DATE_KHR
             // On VK_SUBOPTIMAL_KHR the semaphore *was* signaled, and a binary
             // semaphore cannot be passed to vkAcquireNextImageKHR twice.
             if (acquire_result == 1000001003) consumeAcquireSemaphore(surface);
             _ = recreateSwapchain(surface, surface.width, surface.height);
             acquire_result = c.vkAcquireNextImageKHR(surface.device, surface.swapchain, std.math.maxInt(u64), surface.image_available_semaphore, null, &surface.image_index);
-            if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] vkAcquireNextImageKHR retry result={} image_index={}\n", .{ acquire_result, surface.image_index });
+            if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] vkAcquireNextImageKHR retry result={} image_index={}\n", .{ acquire_result, surface.image_index });
         }
     }
 

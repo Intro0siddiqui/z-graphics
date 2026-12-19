@@ -1,10 +1,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 
-const wl = @cImport({
-    @cInclude("wayland-client.h");
-    @cInclude("xdg-shell-client-protocol.h");
-});
+const wl = @import("wayland_c");
 
 extern "c" fn poll(fds: [*]wl_pollfd, nfds: c_ulong, timeout: c_int) callconv(.c) c_int;
 const wl_pollfd = extern struct {

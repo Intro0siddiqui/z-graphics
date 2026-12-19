@@ -1069,7 +1069,7 @@ fn testInstancedRendering(surface: zgraphics.ZawraGraphicsHandle) void {
         return;
     };
     defer zgraphics.ZG_DestroyTexture(surface, texture);
-    var pixel_data: [64]u8 = [_]u8{128} ** 64;
+    var pixel_data: [64]u8 = @splat(128);
     _ = zgraphics.ZG_UploadTexture(surface, texture, &pixel_data, 64);
 
     // Per-vertex: 6 vertices (2 triangles for a quad)
@@ -1148,7 +1148,7 @@ fn testComputeShader(surface: zgraphics.ZawraGraphicsHandle) void {
     };
     defer zgraphics.ZG_DestroyBuffer(surface, storage_buf);
 
-    var initial_data: [1024]f32 = [_]f32{1.0} ** 1024;
+    var initial_data: [1024]f32 = @splat(1.0);
     _ = zgraphics.ZG_UploadBuffer(surface, storage_buf, &initial_data, buf_size);
     std.debug.print("testComputeShader: uploaded {d} bytes of float data\n", .{buf_size});
 
@@ -1217,7 +1217,7 @@ fn testInstancedVertexBuffers(surface: zgraphics.ZawraGraphicsHandle) void {
         return;
     };
     defer zgraphics.ZG_DestroyTexture(surface, texture);
-    var pixel_data: [64]u8 = [_]u8{128} ** 64;
+    var pixel_data: [64]u8 = @splat(128);
     _ = zgraphics.ZG_UploadTexture(surface, texture, &pixel_data, 64);
 
     // Two vertex buffers
@@ -1442,7 +1442,7 @@ fn testDynamicViewportAndScissor(surface: zgraphics.ZawraGraphicsHandle) void {
     };
     const texture = zgraphics.ZG_CreateTexture(surface, &tex_desc).?;
     defer zgraphics.ZG_DestroyTexture(surface, texture);
-    var pixel_data: [64]u8 = [_]u8{255} ** 64; // Solid white
+    var pixel_data: [64]u8 = @splat(255); // Solid white
     _ = zgraphics.ZG_UploadTexture(surface, texture, &pixel_data, 64);
 
     zgraphics.ZG_CmdBindPipeline(cmd.?, pipeline.?);
@@ -1517,7 +1517,7 @@ fn testUniformBufferOffsets(surface: zgraphics.ZawraGraphicsHandle) void {
     };
     const texture = zgraphics.ZG_CreateTexture(surface, &tex_desc).?;
     defer zgraphics.ZG_DestroyTexture(surface, texture);
-    var pixel_data: [64]u8 = [_]u8{255} ** 64; // Solid white
+    var pixel_data: [64]u8 = @splat(255); // Solid white
     _ = zgraphics.ZG_UploadTexture(surface, texture, &pixel_data, 64);
 
     // Uniform buffer with 2 aligned elements (assuming 256-byte alignment is safe)
@@ -1529,7 +1529,7 @@ fn testUniformBufferOffsets(surface: zgraphics.ZawraGraphicsHandle) void {
     }
     defer zgraphics.ZG_DestroyBuffer(surface, ubo.?);
 
-    var ubo_data: [element_size * 2]u8 = [_]u8{0} ** (element_size * 2);
+    var ubo_data: [element_size * 2]u8 = @splat(0);
     // Element 0: color_multiplier = (1.0, 0.0, 0.0, 1.0) -> Red
     const float_slice_0: [*]f32 = @ptrCast(@alignCast(&ubo_data[0]));
     float_slice_0[0] = 1.0;
@@ -1604,7 +1604,7 @@ fn testUploadTextureRegion(surface: zgraphics.ZawraGraphicsHandle) void {
     defer zgraphics.ZG_DestroyTexture(surface, texture);
 
     // Fill entire texture with black first
-    var black_data: [8 * 8 * 4]u8 = [_]u8{0} ** (8 * 8 * 4);
+    var black_data: [8 * 8 * 4]u8 = @splat(0);
     _ = zgraphics.ZG_UploadTexture(surface, texture, &black_data, 8 * 8 * 4);
 
     // Create a 4x4 red region to upload at offset (2, 2)

@@ -376,7 +376,7 @@ pub fn createYUVTexture(surface: *VulkanSurface, desc: *const zgraphics.ZawraGra
         tex.descriptor_set = allocateDescriptorSet(surface, sampler, view) orelse tex.descriptor_set;
     }
 
-    if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] createYUVTexture: success, format={} {}x{}\n", .{ vk_format, desc.width, desc.height });
+    if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] createYUVTexture: success, format={} {}x{}\n", .{ vk_format, desc.width, desc.height });
     surface.retainChild();
     return tex;
 }
@@ -483,9 +483,9 @@ pub fn createTexture(surface: *VulkanSurface, desc: *const zgraphics.ZawraGraphi
 
     if (surface.descriptor_set_layout != null and surface.descriptor_pool != null) {
         tex.descriptor_set = allocateDescriptorSet(surface, sampler, view) orelse tex.descriptor_set;
-        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] createTexture: descriptor_set={any}\n", .{tex.descriptor_set});
+        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] createTexture: descriptor_set={any}\n", .{tex.descriptor_set});
     } else {
-        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] createTexture: WARNING - descriptor_set_layout={any} descriptor_pool={any}\n", .{ surface.descriptor_set_layout, surface.descriptor_pool });
+        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] createTexture: WARNING - descriptor_set_layout={any} descriptor_pool={any}\n", .{ surface.descriptor_set_layout, surface.descriptor_pool });
     }
     surface.retainChild();
     return tex;
@@ -626,11 +626,11 @@ pub fn finishImportedTexture(
 pub fn importTextureFD(surface: *VulkanSurface, fd: i32, desc: *const zgraphics.ZawraGraphicsTextureDesc) ?*VulkanTexture {
     if (builtin.os.tag != .linux) return null;
     if (fd < 0) {
-        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] importTextureFD: invalid fd={d}\n", .{fd});
+        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] importTextureFD: invalid fd={d}\n", .{fd});
         return null;
     }
     if (!surface.external_memory_enabled) {
-        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] importTextureFD: external memory not enabled\n", .{});
+        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] importTextureFD: external memory not enabled\n", .{});
         return null;
     }
     if (desc.width == 0 or desc.height == 0) return null;
@@ -707,13 +707,13 @@ pub fn importTextureFD(surface: *VulkanSurface, fd: i32, desc: *const zgraphics.
 
         const tex = finishImportedTexture(surface, image, memory, desc.width, desc.height, c.VK_FORMAT_R8G8B8A8_UNORM, desc.format, false);
         if (tex != null) {
-            if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] importTextureFD: success, fd={d} {}x{} handleType=0x{x} tiling={d}\n", .{ fd, desc.width, desc.height, candidate.handle_type, candidate.tiling });
+            if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] importTextureFD: success, fd={d} {}x{} handleType=0x{x} tiling={d}\n", .{ fd, desc.width, desc.height, candidate.handle_type, candidate.tiling });
             return tex;
         }
         return null;
     }
 
-    if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] importTextureFD: no compatible import path for fd={d}\n", .{fd});
+    if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] importTextureFD: no compatible import path for fd={d}\n", .{fd});
     return null;
 }
 
@@ -728,12 +728,12 @@ pub fn importTextureDMABuf(
 ) ?*VulkanTexture {
     if (builtin.os.tag != .linux) return null;
     if (info.fd < 0 or !surface.external_memory_enabled) {
-        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] importTextureDMABuf: invalid fd={d} or external memory disabled\n", .{info.fd});
+        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] importTextureDMABuf: invalid fd={d} or external memory disabled\n", .{info.fd});
         if (info.fd >= 0) _ = std.c.close(info.fd);
         return null;
     }
     if (info.width == 0 or info.height == 0 or info.stride == 0) {
-        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] importTextureDMABuf: invalid {}x{} stride={d}\n", .{ info.width, info.height, info.stride });
+        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] importTextureDMABuf: invalid {}x{} stride={d}\n", .{ info.width, info.height, info.stride });
         _ = std.c.close(info.fd);
         return null;
     }
@@ -741,12 +741,12 @@ pub fn importTextureDMABuf(
     const vk_format = drmFormatToVk(info.drm_format);
 
     const fd_props = queryFdMemoryTypes(surface, info.fd, c.VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT) orelse {
-        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] importTextureDMABuf: fd is not importable as a dma-buf\n", .{});
+        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] importTextureDMABuf: fd is not importable as a dma-buf\n", .{});
         _ = std.c.close(info.fd);
         return null;
     };
     const memory_type_index = findImportedMemoryType(surface, fd_props) orelse {
-        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] importTextureDMABuf: no compatible memory type\n", .{});
+        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] importTextureDMABuf: no compatible memory type\n", .{});
         _ = std.c.close(info.fd);
         return null;
     };
@@ -789,7 +789,7 @@ pub fn importTextureDMABuf(
 
     var image: c.VkImage = null;
     if (c.vkCreateImage(surface.device, &image_info, null, &image) != c.VK_SUCCESS) {
-        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] importTextureDMABuf: vkCreateImage failed (format={d} modifier=0x{x})\n", .{ vk_format, info.drm_modifier });
+        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] importTextureDMABuf: vkCreateImage failed (format={d} modifier=0x{x})\n", .{ vk_format, info.drm_modifier });
         _ = std.c.close(info.fd);
         return null;
     }
@@ -819,7 +819,7 @@ pub fn importTextureDMABuf(
 
     var memory: c.VkDeviceMemory = null;
     if (c.vkAllocateMemory(surface.device, &alloc_info, null, &memory) != c.VK_SUCCESS) {
-        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] importTextureDMABuf: vkAllocateMemory failed\n", .{});
+        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] importTextureDMABuf: vkAllocateMemory failed\n", .{});
         _ = std.c.close(info.fd);
         c.vkDestroyImage(surface.device, image, null);
         return null;
@@ -840,7 +840,7 @@ pub fn importTextureDMABuf(
     const is_xrgb = (info.drm_format == c.DRM_FORMAT_XRGB8888 or info.drm_format == c.DRM_FORMAT_XBGR8888 or vk_format == c.VK_FORMAT_B8G8R8A8_UNORM);
     const tex = finishImportedTexture(surface, image, memory, info.width, info.height, vk_format, .R8G8B8A8_Unorm, is_xrgb);
     if (tex != null) {
-        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] importTextureDMABuf: success fd={d} {}x{} stride={d} offset={d} format=0x{x} modifier=0x{x}\n", .{ info.fd, info.width, info.height, info.stride, info.offset, info.drm_format, info.drm_modifier });
+        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] importTextureDMABuf: success fd={d} {}x{} stride={d} offset={d} format=0x{x} modifier=0x{x}\n", .{ info.fd, info.width, info.height, info.stride, info.offset, info.drm_format, info.drm_modifier });
     }
     return tex;
 }
@@ -954,7 +954,7 @@ pub fn readbackTexture(surface: *VulkanSurface, texture: *VulkanTexture, out_buf
     if (out_buf == null or len == 0) return false;
     if (texture.image == null) return false;
 
-    const log = builtin.mode == .Debug;
+    const log = builtin.mode == .debug;
     const image_size: usize = @as(usize, texture.width) * @as(usize, texture.height) * 4;
     if (len < image_size) return false;
 
@@ -1110,7 +1110,7 @@ pub fn uploadTextureRegion(
     if (builtin.os.tag != .linux) return false;
     if (data.len == 0 or width == 0 or height == 0) return false;
 
-    const log = builtin.mode == .Debug;
+    const log = builtin.mode == .debug;
     if (log) std.debug.print("[Z-GRAPHICS] uploadTextureRegion: x={} y={} w={} h={} dataLen={} rowStride={} srcOff=({},{})\n", .{ x, y, width, height, data.len, rowStride, srcOffsetX, srcOffsetY });
 
     const effective_row_stride = if (rowStride > 0) rowStride else width * 4;

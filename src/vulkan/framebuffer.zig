@@ -51,7 +51,7 @@ pub fn createRenderbuffer(surface: *VulkanSurface, format: u32, width: u32, heig
 
     var image: c.VkImage = null;
     if (c.vkCreateImage(surface.device, &image_info, null, &image) != c.VK_SUCCESS) {
-        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] createRenderbuffer: vkCreateImage failed\n", .{});
+        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] createRenderbuffer: vkCreateImage failed\n", .{});
         return null;
     }
 
@@ -98,7 +98,7 @@ pub fn createRenderbuffer(surface: *VulkanSurface, format: u32, width: u32, heig
     };
     rb.* = .{ .image = image, .memory = memory, .image_view = view, .format = format, .width = width, .height = height };
 
-    if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] createRenderbuffer: {}x{} format={d}\n", .{ width, height, format });
+    if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] createRenderbuffer: {}x{} format={d}\n", .{ width, height, format });
     surface.retainChild();
     return rb;
 }
@@ -202,12 +202,12 @@ pub fn createFramebuffer(surface: *VulkanSurface, color_texture: ?*VulkanTexture
     }
 
     if (attachment_count == 0) {
-        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] createFramebuffer: no attachments provided\n", .{});
+        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] createFramebuffer: no attachments provided\n", .{});
         return null;
     }
 
     const fb_render_pass = createOffscreenRenderPass(surface.device, color_texture, depth_stencil_rb) orelse {
-        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] createFramebuffer: createOffscreenRenderPass failed\n", .{});
+        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] createFramebuffer: createOffscreenRenderPass failed\n", .{});
         return null;
     };
 
@@ -224,7 +224,7 @@ pub fn createFramebuffer(surface: *VulkanSurface, color_texture: ?*VulkanTexture
     var framebuffer: c.VkFramebuffer = null;
     if (c.vkCreateFramebuffer(surface.device, &fb_info, null, &framebuffer) != c.VK_SUCCESS) {
         c.vkDestroyRenderPass(surface.device, fb_render_pass, null);
-        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] createFramebuffer: vkCreateFramebuffer failed\n", .{});
+        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] createFramebuffer: vkCreateFramebuffer failed\n", .{});
         return null;
     }
 
@@ -235,7 +235,7 @@ pub fn createFramebuffer(surface: *VulkanSurface, color_texture: ?*VulkanTexture
     };
     fb.* = .{ .framebuffer = framebuffer, .render_pass = fb_render_pass, .color_attachment = color_texture, .depth_stencil_attachment = depth_stencil_rb, .width = width, .height = height };
 
-    if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] createFramebuffer: {}x{} attachments={d}\n", .{ width, height, attachment_count });
+    if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] createFramebuffer: {}x{} attachments={d}\n", .{ width, height, attachment_count });
     surface.retainChild();
     return fb;
 }
@@ -327,7 +327,7 @@ pub fn cmdBindFramebuffer(surface: *VulkanSurface, cmd: *VulkanCommandBuffer, fr
     const scissor = c.VkRect2D{ .offset = .{ .x = 0, .y = 0 }, .extent = .{ .width = framebuffer.width, .height = framebuffer.height } };
     c.vkCmdSetScissor(cmd.cmd, 0, 1, @as([*]const c.VkRect2D, @ptrCast(&scissor)));
 
-    if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] cmdBindFramebuffer: {}x{}\n", .{ framebuffer.width, framebuffer.height });
+    if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] cmdBindFramebuffer: {}x{}\n", .{ framebuffer.width, framebuffer.height });
 }
 
 pub fn rebuildFramebuffer(
@@ -352,12 +352,12 @@ pub fn rebuildFramebuffer(
     }
 
     if (attachment_count == 0) {
-        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] rebuildFramebuffer: no attachments provided\n", .{});
+        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] rebuildFramebuffer: no attachments provided\n", .{});
         return false;
     }
 
     const new_rp = createOffscreenRenderPass(surface.device, color_attachment, depth_stencil_attachment) orelse {
-        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] rebuildFramebuffer: createOffscreenRenderPass failed\n", .{});
+        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] rebuildFramebuffer: createOffscreenRenderPass failed\n", .{});
         return false;
     };
 
@@ -374,7 +374,7 @@ pub fn rebuildFramebuffer(
     var new_fb: c.VkFramebuffer = null;
     if (c.vkCreateFramebuffer(surface.device, &fb_info, null, &new_fb) != c.VK_SUCCESS) {
         c.vkDestroyRenderPass(surface.device, new_rp, null);
-        if (builtin.mode == .Debug) std.debug.print("[Z-GRAPHICS] rebuildFramebuffer: vkCreateFramebuffer failed\n", .{});
+        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] rebuildFramebuffer: vkCreateFramebuffer failed\n", .{});
         return false;
     }
 
