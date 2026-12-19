@@ -717,6 +717,9 @@ pub fn setChildSurfacePassthroughInput(compositor: ?*anyopaque, child_surface: ?
     wl.wl_region_destroy(region);
 }
 
+/// Shows and positions a desynchronized child subsurface relative to its parent.
+/// When `parent_surface` is null, no parent commit is issued here, so the caller
+/// must commit the parent surface for the position update to take effect.
 pub fn showChildSurface(subsurface: ?*anyopaque, parent_surface: ?*anyopaque, x: i32, y: i32) void {
     if (builtin.is_test) return;
     const sub_ptr = subsurface orelse return;
@@ -730,6 +733,9 @@ pub fn showChildSurface(subsurface: ?*anyopaque, parent_surface: ?*anyopaque, x:
     }
 }
 
+/// Lowers the child subsurface below `parent_surface` and commits the parent.
+/// This does not unmap or release the child buffer; call `detachChildSurface`
+/// if the child surface should also be detached.
 pub fn hideChildSurface(subsurface: ?*anyopaque, parent_surface: ?*anyopaque) void {
     if (builtin.is_test) return;
     const sub_ptr = subsurface orelse return;
