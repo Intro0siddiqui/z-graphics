@@ -88,10 +88,13 @@ pub fn resize(state: *CompositorState, new_width: u32, new_height: u32) bool {
     // surfaces by skipping the recreate-surface path below.
     const is_windowed = if (builtin.os.tag == .linux) blk: {
         const vk_surface: *const zg.ZawraGraphicsSurface = @ptrCast(@alignCast(old_surface));
-        break :blk vk_surface.window != null and vk_surface.swapchain != null;
+        break :blk vk_surface.window != null;
     } else if (builtin.os.tag == .macos) blk: {
         const metal_surface: *const zg.ZawraGraphicsSurface = @ptrCast(@alignCast(old_surface));
         break :blk metal_surface.window != null;
+    } else if (builtin.os.tag == .windows) blk: {
+        const d3d_surface: *const zg.ZawraGraphicsSurface = @ptrCast(@alignCast(old_surface));
+        break :blk d3d_surface.hwnd != null;
     } else false;
 
     if (is_windowed) {
@@ -101,11 +104,13 @@ pub fn resize(state: *CompositorState, new_width: u32, new_height: u32) bool {
             const vk_surface: *const zg.ZawraGraphicsSurface = @ptrCast(@alignCast(old_surface));
             state.width = vk_surface.width;
             state.height = vk_surface.height;
-        } else {
+        } else if (builtin.os.tag == .macos) {
             zg.ZG_RecreateSwapchain(old_surface, new_width, new_height);
             const metal_surface: *const zg.ZawraGraphicsSurface = @ptrCast(@alignCast(old_surface));
             state.width = metal_surface.width;
             state.height = metal_surface.height;
+        } else {
+            return false;
         }
         return true;
     }
