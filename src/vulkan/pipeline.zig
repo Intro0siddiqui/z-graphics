@@ -740,17 +740,19 @@ pub fn createPipelineFromShadersWithLayout(
     var attr_count: u32 = 0;
 
     if (bindings) |b| {
-        for (b, 0..) |vb, i| {
+        const n = @min(b.len, vk_bindings_buf.len);
+        for (b[0..n], 0..) |vb, i| {
             vk_bindings_buf[i] = .{
                 .binding = vb.binding,
                 .stride = vb.stride,
                 .inputRate = vb.input_rate,
             };
         }
-        binding_count = @intCast(@min(b.len, 16));
+        binding_count = @intCast(n);
     }
     if (attributes) |a| {
-        for (a, 0..) |va, i| {
+        const n = @min(a.len, vk_attrs_buf.len);
+        for (a[0..n], 0..) |va, i| {
             vk_attrs_buf[i] = .{
                 .location = va.location,
                 .binding = va.binding,
@@ -758,7 +760,7 @@ pub fn createPipelineFromShadersWithLayout(
                 .offset = va.offset,
             };
         }
-        attr_count = @intCast(@min(a.len, 16));
+        attr_count = @intCast(n);
     }
 
     var vertex_input_info: c.VkPipelineVertexInputStateCreateInfo = undefined;
