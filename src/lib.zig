@@ -516,7 +516,7 @@ pub fn Zawra_LoadURL(url_ptr: [*]const u8, url_len: usize) void {
     if (global_load_url_handler) |cb| {
         cb(url_ptr, url_len);
     } else {
-        std.debug.print("[Z-GRAPHICS] Zawra_LoadURL: {s}\n", .{url_ptr[0..url_len]});
+        std.debug.print("[Z-GRAPHICS] Zawra_LoadURL: {s}\n", .{url_ptr[0..@min(url_len, 8192)]});
     }
 }
 
@@ -764,8 +764,9 @@ pub export fn ZG_CmdBindVertexBuffers(
 ) void {
     if (builtin.os.tag == .linux) {
         const cmd_buf: *vulkan.VulkanCommandBuffer = @ptrCast(@alignCast(cmd));
-        const buf_slice = @as([*]const *vulkan.VulkanBuffer, @ptrCast(buffers))[0..count];
-        vulkan.cmdBindVertexBuffers(cmd_buf, first_binding, buf_slice, offsets[0..count]);
+        const n = @min(@as(usize, count), 16);
+        const buf_slice = @as([*]const *vulkan.VulkanBuffer, @ptrCast(buffers))[0..n];
+        vulkan.cmdBindVertexBuffers(cmd_buf, first_binding, buf_slice, offsets[0..n]);
     }
 }
 
@@ -793,8 +794,10 @@ pub export fn ZG_CreatePipelineWithLayoutDesc(
 ) ?ZawraGraphicsPipeline {
     if (handle == null or vert == null or frag == null) return null;
     if (builtin.os.tag == .linux) {
-        const binding_slice = if (bindings) |b| @as([]const vulkan.VertexBinding, @ptrCast(b[0..binding_count])) else null;
-        const attr_slice = if (attributes) |a| @as([]const vulkan.VertexAttribute, @ptrCast(a[0..attribute_count])) else null;
+        const binding_count_clamped = @min(@as(usize, binding_count), 16);
+        const attr_count_clamped = @min(@as(usize, attribute_count), 16);
+        const binding_slice = if (bindings) |b| @as([]const vulkan.VertexBinding, @ptrCast(b[0..binding_count_clamped])) else null;
+        const attr_slice = if (attributes) |a| @as([]const vulkan.VertexAttribute, @ptrCast(a[0..attr_count_clamped])) else null;
         return @ptrCast(vulkan.createPipelineFromShadersWithLayout(
             @ptrCast(@alignCast(handle.?)),
             @ptrCast(@alignCast(vert.?)),
@@ -836,8 +839,9 @@ pub export fn ZG_CreateComputePipeline(
 ) ?ZawraGraphicsComputePipeline {
     if (surface_handle == null or comp_module == null) return null;
     if (builtin.os.tag == .linux) {
+        const binding_count_clamped = @min(@as(usize, binding_count), 16);
         const bindings_slice = if (storage_bindings) |b|
-            @as([]const vulkan.StorageBinding, @ptrCast(b[0..binding_count]))
+            @as([]const vulkan.StorageBinding, @ptrCast(b[0..binding_count_clamped]))
         else
             &[0]vulkan.StorageBinding{};
         return @ptrCast(vulkan.createComputePipeline(

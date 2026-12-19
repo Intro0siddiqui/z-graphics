@@ -805,6 +805,7 @@ pub fn cmdDraw(cmd: *MetalCommandBuffer, vertex_count: u32, instance_count: u32,
 pub fn uploadBuffer(buffer: *MetalBuffer, data: ?*const anyopaque, dataLen: usize) bool {
     if (builtin.os.tag != .macos) return false;
     if (data == null or dataLen == 0) return false;
+    if (dataLen > buffer.size) return false;
     const didModifyRange = sel("didModifyRange:");
     const contents = sel("contents");
     const ptr = msgSend0(buffer.buffer, contents) orelse return false;
@@ -1002,7 +1003,8 @@ pub fn uploadTexture(
     dataLen: usize,
 ) bool {
     if (data == null or dataLen == 0) return false;
-    const slice = @as([*]const u8, @ptrCast(data.?))[0..dataLen];
+    const clamped_len = @min(dataLen, @as(usize, texture.width) * @as(usize, texture.height) * 4);
+    const slice = @as([*]const u8, @ptrCast(data.?))[0..clamped_len];
     const stride = if (texture.width > 0) texture.width * 4 else @as(u32, @intCast(@min(dataLen, 4)));
     return uploadTextureRegion(surface, texture, 0, 0, texture.width, texture.height, slice, stride, 0, 0);
 }

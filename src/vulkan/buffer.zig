@@ -163,7 +163,8 @@ pub fn uploadBuffer(surface: *VulkanSurface, buffer: *VulkanBuffer, data: ?*cons
         return false;
     }
 
-    @memcpy(@as([*]u8, @ptrCast(@alignCast(data_ptr)))[0..dataLen], @as([*]const u8, @ptrCast(@alignCast(data)))[0..dataLen]);
+    const copy_n = @min(dataLen, staging_size);
+    @memcpy(@as([*]u8, @ptrCast(@alignCast(data_ptr)))[0..copy_n], @as([*]const u8, @ptrCast(@alignCast(data)))[0..copy_n]);
 
     const mapped_range = std.mem.zeroInit(c.VkMappedMemoryRange, .{
         .sType = c.VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,

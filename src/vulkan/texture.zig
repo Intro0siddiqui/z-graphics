@@ -69,7 +69,8 @@ pub fn uploadTexture(surface: *VulkanSurface, texture: *VulkanTexture, data: ?*c
     }
     const early_is_yuv = texture.format == .YUV420_3Plane or texture.format == .NV12_2Plane or texture.format == .P010_10bit;
     if (!early_is_yuv) {
-        @memcpy(@as([*]u8, @ptrCast(@alignCast(data_ptr)))[0..dataLen], @as([*]const u8, @ptrCast(@alignCast(data)))[0..dataLen]);
+        const copy_n = @min(dataLen, staging_size);
+        @memcpy(@as([*]u8, @ptrCast(@alignCast(data_ptr)))[0..copy_n], @as([*]const u8, @ptrCast(@alignCast(data)))[0..copy_n]);
     }
     c.vkUnmapMemory(surface.device, staging_mem);
 
@@ -147,7 +148,8 @@ pub fn uploadTexture(surface: *VulkanSurface, texture: *VulkanTexture, data: ?*c
             c.vkDestroyBuffer(surface.device, staging, null);
             return false;
         }
-        @memcpy(@as([*]u8, @ptrCast(@alignCast(mapped_ptr)))[0..rgba_size], rgba_buf[0..rgba_size]);
+        const copy_n = @min(rgba_size, rgba_buf.len);
+        @memcpy(@as([*]u8, @ptrCast(@alignCast(mapped_ptr)))[0..copy_n], rgba_buf[0..copy_n]);
         c.vkUnmapMemory(surface.device, staging_mem);
 
         var barrier: c.VkImageMemoryBarrier = undefined;

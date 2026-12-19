@@ -339,7 +339,8 @@ pub fn readMRTTexture(mrt: *MRTSurface, index: u32, out_buf: ?[*]u8, len: usize)
     var data_ptr: ?*anyopaque = null;
     _ = c.vkMapMemory(mrt.surface.device, staging_mem, 0, @as(u64, image_size), 0, &data_ptr);
     if (data_ptr) |ptr| {
-        @memcpy(out_buf.?[0..image_size], @as([*]const u8, @ptrCast(@alignCast(ptr)))[0..image_size]);
+        const copy_n = @min(image_size, len);
+        @memcpy(out_buf.?[0..copy_n], @as([*]const u8, @ptrCast(@alignCast(ptr)))[0..copy_n]);
     }
     c.vkUnmapMemory(mrt.surface.device, staging_mem);
     c.vkFreeMemory(mrt.surface.device, staging_mem, null);
@@ -828,7 +829,8 @@ pub fn readStencilColorTexture(stencil: *StencilSurface, out_buf: ?[*]u8, len: u
     var data_ptr: ?*anyopaque = null;
     _ = c.vkMapMemory(stencil.surface.device, staging_mem, 0, @as(u64, image_size), 0, &data_ptr);
     if (data_ptr) |ptr| {
-        @memcpy(out_buf.?[0..image_size], @as([*]const u8, @ptrCast(@alignCast(ptr)))[0..image_size]);
+        const copy_n = @min(image_size, len);
+        @memcpy(out_buf.?[0..copy_n], @as([*]const u8, @ptrCast(@alignCast(ptr)))[0..copy_n]);
     }
     c.vkUnmapMemory(stencil.surface.device, staging_mem);
     c.vkFreeMemory(stencil.surface.device, staging_mem, null);
@@ -838,8 +840,10 @@ pub fn readStencilColorTexture(stencil: *StencilSurface, out_buf: ?[*]u8, len: u
 
 pub fn createStencilPipeline(surface: *VulkanSurface, desc: *const @import("../lib.zig").PipelineDesc) ?*VulkanPipeline {
     if (builtin.os.tag != .linux) return null;
-    const vert_code = desc.vertex_shader.?[0..desc.vertex_shader_len];
-    const frag_code = desc.pixel_shader.?[0..desc.pixel_shader_len];
+    const vert_len = @min(desc.vertex_shader_len, 16 * 1024 * 1024);
+    const vert_code = desc.vertex_shader.?[0..vert_len];
+    const frag_len = @min(desc.pixel_shader_len, 16 * 1024 * 1024);
+    const frag_code = desc.pixel_shader.?[0..frag_len];
     const vert_module = createShaderModule(surface.device, vert_code) orelse return null;
     defer c.vkDestroyShaderModule(surface.device, vert_module, null);
     const frag_module = createShaderModule(surface.device, frag_code) orelse return null;

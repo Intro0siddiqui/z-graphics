@@ -224,8 +224,10 @@ pub fn createShaderModule(device: c.VkDevice, code: []const u8) ?c.VkShaderModul
 
 pub fn createPipeline(surface: *VulkanSurface, desc: *const @import("../lib.zig").PipelineDesc) ?*VulkanPipeline {
     if (builtin.os.tag != .linux) return null;
-    const vert_code = desc.vertex_shader.?[0..desc.vertex_shader_len];
-    const frag_code = desc.pixel_shader.?[0..desc.pixel_shader_len];
+    const vert_len = @min(desc.vertex_shader_len, 16 * 1024 * 1024);
+    const vert_code = desc.vertex_shader.?[0..vert_len];
+    const frag_len = @min(desc.pixel_shader_len, 16 * 1024 * 1024);
+    const frag_code = desc.pixel_shader.?[0..frag_len];
     const vert_module = createShaderModule(surface.device, vert_code) orelse {
         std.debug.print("[Z-GRAPHICS] createPipeline: failed to create vert_module\n", .{});
         return null;
@@ -550,7 +552,7 @@ pub fn cmdDispatch(cmd: *VulkanCommandBuffer, x: u32, y: u32, z: u32) void {
 
 pub fn createShaderModulePublic(surface: *VulkanSurface, spirv: [*]const u8, spirv_len: usize) ?*VulkanShaderModule {
     if (builtin.os.tag != .linux) return null;
-    const code = spirv[0..spirv_len];
+    const code = spirv[0..@min(spirv_len, 16 * 1024 * 1024)];
     const vk_module = createShaderModule(surface.device, code) orelse return null;
     // Retain a copy of the SPIR-V so pipelines built from this module can
     // later copy it for lazy rebuild after ZG_SetMSAA, even if this module
