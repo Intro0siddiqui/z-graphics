@@ -172,9 +172,9 @@ pub export fn ZG_ExportSurfaceDMABuf(surface: ?ZawraGraphicsHandle, info: *Zawra
 }
 
 pub export fn ZG_CreateBuffer(handle: ZawraGraphicsHandle, size: usize, buffer_type: BufferType) ?ZawraGraphicsBuffer {
-    if (builtin.os.tag == .linux) return @ptrCast(vulkan.createBuffer(@ptrCast(@alignCast(handle)), size, @intFromEnum(buffer_type)));
-    if (builtin.os.tag == .macos) return @ptrCast(macos_metal.createBuffer(@ptrCast(@alignCast(handle)), size, @intFromEnum(buffer_type)));
-    if (builtin.os.tag == .windows) return @ptrCast(windows_d3d12.createBuffer(@ptrCast(@alignCast(handle)), size, @intFromEnum(buffer_type)));
+    if (builtin.os.tag == .linux) return @ptrCast(vulkan.createBuffer(@ptrCast(@alignCast(handle)), size, @backingInt(buffer_type)));
+    if (builtin.os.tag == .macos) return @ptrCast(macos_metal.createBuffer(@ptrCast(@alignCast(handle)), size, @backingInt(buffer_type)));
+    if (builtin.os.tag == .windows) return @ptrCast(windows_d3d12.createBuffer(@ptrCast(@alignCast(handle)), size, @backingInt(buffer_type)));
     return null;
 }
 

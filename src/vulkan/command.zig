@@ -37,6 +37,9 @@ pub fn beginCommandBuffer(surface: *VulkanSurface) ?*VulkanCommandBuffer {
                 std.debug.print("[Z-GRAPHICS] beginCommandBuffer: retried vkAcquireNextImageKHR failed result={d}\n", .{acquire_result});
                 return null;
             }
+        } else if (acquire_result != c.VK_SUCCESS) {
+            std.debug.print("[Z-GRAPHICS] beginCommandBuffer: vkAcquireNextImageKHR failed result={d}\n", .{acquire_result});
+            return null;
         }
     }
 
@@ -298,11 +301,13 @@ pub fn submitCommandBuffer(surface: *VulkanSurface, cmd: *VulkanCommandBuffer) v
     const reset_res = c.vkResetFences(surface.device, 1, @as([*]const c.VkFence, @ptrCast(&surface.fence)));
     if (reset_res != c.VK_SUCCESS) {
         std.debug.print("[Z-GRAPHICS] submitCommandBuffer: vkResetFences failed result={d}\n", .{reset_res});
+        if (surface.swapchain != null) consumeAcquireSemaphore(surface);
         return;
     }
     const submit_res = c.vkQueueSubmit(surface.graphics_queue, 1, @as([*]const c.VkSubmitInfo, @ptrCast(&submit_info)), surface.fence);
     if (submit_res != c.VK_SUCCESS) {
         std.debug.print("[Z-GRAPHICS] submitCommandBuffer: vkQueueSubmit failed result={d}\n", .{submit_res});
+        if (surface.swapchain != null) consumeAcquireSemaphore(surface);
         return;
     }
     const wait_res = c.vkWaitForFences(surface.device, 1, @as([*]const c.VkFence, @ptrCast(&surface.fence)), c.VK_TRUE, std.math.maxInt(u64));
