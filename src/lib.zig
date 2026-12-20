@@ -737,8 +737,8 @@ pub fn recreateSwapchainChecked(handle: ZawraGraphicsHandle, width: u32, height:
     return false;
 }
 
-pub export fn ZG_RecreateSwapchain(handle: ZawraGraphicsHandle, width: u32, height: u32) void {
-    _ = recreateSwapchainChecked(handle, width, height);
+pub export fn ZG_RecreateSwapchain(handle: ZawraGraphicsHandle, width: u32, height: u32) bool {
+    return recreateSwapchainChecked(handle, width, height);
 }
 
 /// Changes the surface MSAA sample count, recreating the surface render

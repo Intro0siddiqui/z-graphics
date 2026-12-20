@@ -852,7 +852,7 @@ fn testSwapchainRecreation(surface: zgraphics.ZawraGraphicsHandle) void {
     std.debug.print("testSwapchainRecreation: frame at 474x323 OK\n", .{});
 
     // Resize to 640x480
-    zgraphics.ZG_RecreateSwapchain(surface, 640, 480);
+    _ = zgraphics.ZG_RecreateSwapchain(surface, 640, 480);
     if (!renderFullFrame(surface, pipeline, texture)) {
         std.debug.print("testSwapchainRecreation: FAIL - 640x480 frame failed\n", .{});
         return;
@@ -860,7 +860,7 @@ fn testSwapchainRecreation(surface: zgraphics.ZawraGraphicsHandle) void {
     std.debug.print("testSwapchainRecreation: frame at 640x480 OK\n", .{});
 
     // Resize to 320x240
-    zgraphics.ZG_RecreateSwapchain(surface, 320, 240);
+    _ = zgraphics.ZG_RecreateSwapchain(surface, 320, 240);
     if (!renderFullFrame(surface, pipeline, texture)) {
         std.debug.print("testSwapchainRecreation: FAIL - 320x240 frame failed\n", .{});
         return;
@@ -868,7 +868,7 @@ fn testSwapchainRecreation(surface: zgraphics.ZawraGraphicsHandle) void {
     std.debug.print("testSwapchainRecreation: frame at 320x240 OK\n", .{});
 
     // Restore original size
-    zgraphics.ZG_RecreateSwapchain(surface, 474, 323);
+    _ = zgraphics.ZG_RecreateSwapchain(surface, 474, 323);
     if (!renderFullFrame(surface, pipeline, texture)) {
         std.debug.print("testSwapchainRecreation: FAIL - restored frame failed\n", .{});
         return;

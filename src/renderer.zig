@@ -105,7 +105,7 @@ pub fn resize(state: *CompositorState, new_width: u32, new_height: u32) bool {
             state.width = vk_surface.width;
             state.height = vk_surface.height;
         } else if (builtin.os.tag == .macos) {
-            zg.ZG_RecreateSwapchain(old_surface, new_width, new_height);
+            if (!zg.ZG_RecreateSwapchain(old_surface, new_width, new_height)) return false;
             const metal_surface: *const zg.ZawraGraphicsSurface = @ptrCast(@alignCast(old_surface));
             state.width = metal_surface.width;
             state.height = metal_surface.height;
