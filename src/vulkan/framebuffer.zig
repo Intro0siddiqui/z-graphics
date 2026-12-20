@@ -70,7 +70,12 @@ pub fn createRenderbuffer(surface: *VulkanSurface, format: u32, width: u32, heig
     });
 
     var memory: c.VkDeviceMemory = null;
-    if (c.vkAllocateMemory(surface.device, &alloc_info, null, &memory) != c.VK_SUCCESS or c.vkBindImageMemory(surface.device, image, memory, 0) != c.VK_SUCCESS) {
+    if (c.vkAllocateMemory(surface.device, &alloc_info, null, &memory) != c.VK_SUCCESS) {
+        c.vkDestroyImage(surface.device, image, null);
+        return null;
+    }
+    if (c.vkBindImageMemory(surface.device, image, memory, 0) != c.VK_SUCCESS) {
+        c.vkFreeMemory(surface.device, memory, null);
         c.vkDestroyImage(surface.device, image, null);
         return null;
     }

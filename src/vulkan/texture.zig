@@ -59,6 +59,11 @@ pub fn uploadTexture(surface: *VulkanSurface, texture: *VulkanTexture, data: ?*c
         return false;
     }
     r = c.vkBindBufferMemory(surface.device, staging, staging_mem, 0);
+    if (r != c.VK_SUCCESS) {
+        c.vkFreeMemory(surface.device, staging_mem, null);
+        c.vkDestroyBuffer(surface.device, staging, null);
+        return false;
+    }
 
     var data_ptr: ?*anyopaque = null;
     r = c.vkMapMemory(surface.device, staging_mem, 0, staging_size, 0, &data_ptr);
@@ -322,7 +327,12 @@ pub fn createYUVTexture(surface: *VulkanSurface, desc: *const zgraphics.ZawraGra
     };
 
     var memory: c.VkDeviceMemory = null;
-    if (c.vkAllocateMemory(surface.device, &alloc_info, null, &memory) != c.VK_SUCCESS or c.vkBindImageMemory(surface.device, image, memory, 0) != c.VK_SUCCESS) {
+    if (c.vkAllocateMemory(surface.device, &alloc_info, null, &memory) != c.VK_SUCCESS) {
+        c.vkDestroyImage(surface.device, image, null);
+        return null;
+    }
+    if (c.vkBindImageMemory(surface.device, image, memory, 0) != c.VK_SUCCESS) {
+        c.vkFreeMemory(surface.device, memory, null);
         c.vkDestroyImage(surface.device, image, null);
         return null;
     }
@@ -435,7 +445,12 @@ pub fn createTexture(surface: *VulkanSurface, desc: *const zgraphics.ZawraGraphi
     };
 
     var memory: c.VkDeviceMemory = null;
-    if (c.vkAllocateMemory(surface.device, &alloc_info, null, &memory) != c.VK_SUCCESS or c.vkBindImageMemory(surface.device, image, memory, 0) != c.VK_SUCCESS) {
+    if (c.vkAllocateMemory(surface.device, &alloc_info, null, &memory) != c.VK_SUCCESS) {
+        c.vkDestroyImage(surface.device, image, null);
+        return null;
+    }
+    if (c.vkBindImageMemory(surface.device, image, memory, 0) != c.VK_SUCCESS) {
+        c.vkFreeMemory(surface.device, memory, null);
         c.vkDestroyImage(surface.device, image, null);
         return null;
     }
@@ -476,7 +491,13 @@ pub fn createTexture(surface: *VulkanSurface, desc: *const zgraphics.ZawraGraphi
         return null;
     }
 
-    const tex = std.heap.c_allocator.create(VulkanTexture) catch return null;
+    const tex = std.heap.c_allocator.create(VulkanTexture) catch {
+        c.vkDestroySampler(surface.device, sampler, null);
+        c.vkDestroyImageView(surface.device, view, null);
+        c.vkFreeMemory(surface.device, memory, null);
+        c.vkDestroyImage(surface.device, image, null);
+        return null;
+    };
     // This path always creates an R8G8B8A8_UNORM image (see image_info
     // above), regardless of desc.format; record that actual format.
     tex.* = .{ .image = image, .memory = memory, .view = view, .width = desc.width, .height = desc.height, .sampler = sampler, .descriptor_set = null, .ycbcr_conversion = null, .format = desc.format, .vk_format = c.VK_FORMAT_R8G8B8A8_UNORM };

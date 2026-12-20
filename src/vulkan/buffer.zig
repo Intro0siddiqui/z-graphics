@@ -91,7 +91,11 @@ pub fn createBuffer(surface: *VulkanSurface, size: usize, buffer_type: u32) ?*Vu
         return null;
     }
 
-    const buf = std.heap.page_allocator.create(VulkanBuffer) catch return null;
+    const buf = std.heap.page_allocator.create(VulkanBuffer) catch {
+        c.vkFreeMemory(surface.device, memory, null);
+        c.vkDestroyBuffer(surface.device, buffer, null);
+        return null;
+    };
     buf.* = .{ .buffer = buffer, .memory = memory, .size = size };
     surface.retainChild();
     return buf;
@@ -257,7 +261,11 @@ pub fn createUniformBuffer(surface: *VulkanSurface, size: usize) ?*VulkanBuffer 
         return null;
     }
 
-    const buf = std.heap.page_allocator.create(VulkanBuffer) catch return null;
+    const buf = std.heap.page_allocator.create(VulkanBuffer) catch {
+        c.vkFreeMemory(surface.device, memory, null);
+        c.vkDestroyBuffer(surface.device, buffer, null);
+        return null;
+    };
     buf.* = .{ .buffer = buffer, .memory = memory, .size = size };
     surface.retainChild();
     return buf;
@@ -389,7 +397,11 @@ pub fn createStorageBuffer(surface: *VulkanSurface, size: u32) ?*VulkanBuffer {
         return null;
     }
 
-    const buf = std.heap.page_allocator.create(VulkanBuffer) catch return null;
+    const buf = std.heap.page_allocator.create(VulkanBuffer) catch {
+        c.vkFreeMemory(surface.device, memory, null);
+        c.vkDestroyBuffer(surface.device, buffer, null);
+        return null;
+    };
     buf.* = .{ .buffer = buffer, .memory = memory, .size = size };
     surface.retainChild();
     return buf;

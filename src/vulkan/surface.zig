@@ -343,6 +343,9 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
             const ok = platform.createVkSurface(instance, @ptrCast(&c.vkGetInstanceProcAddr), w, &surface);
             if (!ok) {
                 std.debug.print("[Z-GRAPHICS] createSurface: platform.createVkSurface failed\n", .{});
+                c.vkDestroyDevice(device, null);
+                c.vkDestroyInstance(instance, null);
+                break :blk null;
             }
         } else {
             std.debug.print("[Z-GRAPHICS] createSurface: no window provided, headless mode\n", .{});
@@ -360,6 +363,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
             var caps: c.VkSurfaceCapabilitiesKHR = undefined;
             if (c.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_device, surface, &caps) != c.VK_SUCCESS) {
                 std.debug.print("[Z-GRAPHICS] createSurface: vkGetPhysicalDeviceSurfaceCapabilitiesKHR failed\n", .{});
+                if (surface != null) c.vkDestroySurfaceKHR(instance, surface, null);
                 c.vkDestroyDevice(device, null);
                 c.vkDestroyInstance(instance, null);
                 break :blk null;
@@ -374,12 +378,14 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
             // Presentation is a blit from the offscreen image into the swapchain.
             if (caps.supportedUsageFlags & c.VK_IMAGE_USAGE_TRANSFER_DST_BIT == 0) {
                 std.debug.print("[Z-GRAPHICS] createSurface: swapchain images cannot be blit targets (TRANSFER_DST unsupported)\n", .{});
+                if (surface != null) c.vkDestroySurfaceKHR(instance, surface, null);
                 c.vkDestroyDevice(device, null);
                 c.vkDestroyInstance(instance, null);
                 break :blk null;
             }
             requested_image_count = chooseSwapchainImageCount(caps) orelse {
                 std.debug.print("[Z-GRAPHICS] createSurface: unsupported minImageCount={d} (max={d})\n", .{ caps.minImageCount, MAX_SWAPCHAIN_IMAGES });
+                if (surface != null) c.vkDestroySurfaceKHR(instance, surface, null);
                 c.vkDestroyDevice(device, null);
                 c.vkDestroyInstance(instance, null);
                 break :blk null;
@@ -390,6 +396,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
                 swapchain_color_space = choice.color_space;
             } else {
                 std.debug.print("[Z-GRAPHICS] createSurface: could not negotiate a surface format\n", .{});
+                if (surface != null) c.vkDestroySurfaceKHR(instance, surface, null);
                 c.vkDestroyDevice(device, null);
                 c.vkDestroyInstance(instance, null);
                 break :blk null;
@@ -412,6 +419,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
             export_handle_type,
             &drm_modifier_enabled,
         ) orelse {
+            if (surface != null) c.vkDestroySurfaceKHR(instance, surface, null);
             c.vkDestroyDevice(device, null);
             c.vkDestroyInstance(instance, null);
             break :blk null;
@@ -443,6 +451,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
             c.vkDestroyImageView(device, image_view, null);
             c.vkFreeMemory(device, image_memory, null);
             c.vkDestroyImage(device, image, null);
+            if (surface != null) c.vkDestroySurfaceKHR(instance, surface, null);
             c.vkDestroyDevice(device, null);
             c.vkDestroyInstance(instance, null);
             break :blk null;
@@ -451,9 +460,11 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
         const framebuffer = createOffscreenFramebuffer(device, render_pass, image_view, surface_width, surface_height, msaa_color_view, msaa_depth_view);
         if (framebuffer == null) {
             c.vkDestroyRenderPass(device, render_pass, null);
+            destroyMsaaTargets(device, &msaa);
             c.vkDestroyImageView(device, image_view, null);
             c.vkFreeMemory(device, image_memory, null);
             c.vkDestroyImage(device, image, null);
+            if (surface != null) c.vkDestroySurfaceKHR(instance, surface, null);
             c.vkDestroyDevice(device, null);
             c.vkDestroyInstance(instance, null);
             break :blk null;
@@ -464,9 +475,11 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
         if (c.vkCreateFence(device, &fence_info, null, &fence) != c.VK_SUCCESS) {
             c.vkDestroyFramebuffer(device, framebuffer, null);
             c.vkDestroyRenderPass(device, render_pass, null);
+            destroyMsaaTargets(device, &msaa);
             c.vkDestroyImageView(device, image_view, null);
             c.vkFreeMemory(device, image_memory, null);
             c.vkDestroyImage(device, image, null);
+            if (surface != null) c.vkDestroySurfaceKHR(instance, surface, null);
             c.vkDestroyDevice(device, null);
             c.vkDestroyInstance(instance, null);
             break :blk null;
@@ -480,9 +493,11 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
                 c.vkDestroyFence(device, fence, null);
                 c.vkDestroyFramebuffer(device, framebuffer, null);
                 c.vkDestroyRenderPass(device, render_pass, null);
+                destroyMsaaTargets(device, &msaa);
                 c.vkDestroyImageView(device, image_view, null);
                 c.vkFreeMemory(device, image_memory, null);
                 c.vkDestroyImage(device, image, null);
+                if (surface != null) c.vkDestroySurfaceKHR(instance, surface, null);
                 c.vkDestroyDevice(device, null);
                 c.vkDestroyInstance(instance, null);
                 break :blk null;
@@ -507,6 +522,17 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
 
             if (c.vkCreateSwapchainKHR(device, &swapchain_info, null, &swapchain) != c.VK_SUCCESS) {
                 std.debug.print("[Z-GRAPHICS] createSurface: vkCreateSwapchainKHR failed (format={d}, colorSpace={d})\n", .{ swapchain_format, swapchain_color_space });
+                c.vkDestroyFence(device, fence, null);
+                c.vkDestroyFramebuffer(device, framebuffer, null);
+                c.vkDestroyRenderPass(device, render_pass, null);
+                destroyMsaaTargets(device, &msaa);
+                c.vkDestroyImageView(device, image_view, null);
+                c.vkFreeMemory(device, image_memory, null);
+                c.vkDestroyImage(device, image, null);
+                if (surface != null) c.vkDestroySurfaceKHR(instance, surface, null);
+                c.vkDestroyDevice(device, null);
+                c.vkDestroyInstance(instance, null);
+                break :blk null;
             } else {
                 std.debug.print("[Z-GRAPHICS] createSurface: swapchain created format={d} colorSpace={d} {}x{}\n", .{ swapchain_format, swapchain_color_space, surface_width, surface_height });
             }
@@ -544,9 +570,11 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
             c.vkDestroyFence(device, fence, null);
             c.vkDestroyFramebuffer(device, framebuffer, null);
             c.vkDestroyRenderPass(device, render_pass, null);
+            destroyMsaaTargets(device, &msaa);
             c.vkDestroyImageView(device, image_view, null);
             c.vkFreeMemory(device, image_memory, null);
             c.vkDestroyImage(device, image, null);
+            if (surface != null) c.vkDestroySurfaceKHR(instance, surface, null);
             c.vkDestroyDevice(device, null);
             c.vkDestroyInstance(instance, null);
             break :blk null;
@@ -568,8 +596,32 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
             // Swapchain images are only blit destinations now, so no image views
             // or framebuffers are needed for them.
             const sema_info = std.mem.zeroInit(c.VkSemaphoreCreateInfo, .{ .sType = 9 });
-            _ = c.vkCreateSemaphore(device, &sema_info, null, &image_available_semaphore);
-            _ = c.vkCreateSemaphore(device, &sema_info, null, &render_finished_semaphore);
+            const avail_res = c.vkCreateSemaphore(device, &sema_info, null, &image_available_semaphore);
+            const finish_res = if (avail_res == c.VK_SUCCESS)
+                c.vkCreateSemaphore(device, &sema_info, null, &render_finished_semaphore)
+            else
+                avail_res;
+            if (avail_res != c.VK_SUCCESS or finish_res != c.VK_SUCCESS) {
+                std.debug.print("[Z-GRAPHICS] createSurface: vkCreateSemaphore failed (avail={d}, finish={d})\n", .{ avail_res, finish_res });
+                if (render_finished_semaphore != null) c.vkDestroySemaphore(device, render_finished_semaphore, null);
+                if (image_available_semaphore != null) c.vkDestroySemaphore(device, image_available_semaphore, null);
+                if (render_pool != null) c.vkDestroyCommandPool(device, render_pool, null);
+                if (transfer_pool != null) c.vkDestroyCommandPool(device, transfer_pool, null);
+                if (descriptor_pool != null) c.vkDestroyDescriptorPool(device, descriptor_pool, null);
+                c.vkDestroySwapchainKHR(device, swapchain, null);
+                c.vkDestroyFence(device, fence, null);
+                c.vkDestroyFramebuffer(device, framebuffer, null);
+                c.vkDestroyRenderPass(device, render_pass, null);
+                destroyMsaaTargets(device, &msaa);
+                c.vkDestroyImageView(device, image_view, null);
+                c.vkFreeMemory(device, image_memory, null);
+                c.vkDestroyImage(device, image, null);
+                if (surface != null) c.vkDestroySurfaceKHR(instance, surface, null);
+                c.vkDestroyDevice(device, null);
+                c.vkDestroyInstance(instance, null);
+                std.heap.page_allocator.destroy(surface_obj);
+                break :blk null;
+            }
         }
 
         var drm_modifier: u64 = c.DRM_FORMAT_MOD_LINEAR;

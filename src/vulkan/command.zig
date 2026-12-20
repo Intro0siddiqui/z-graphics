@@ -27,9 +27,16 @@ pub fn beginCommandBuffer(surface: *VulkanSurface) ?*VulkanCommandBuffer {
             // On VK_SUBOPTIMAL_KHR the semaphore *was* signaled, and a binary
             // semaphore cannot be passed to vkAcquireNextImageKHR twice.
             if (acquire_result == 1000001003) consumeAcquireSemaphore(surface);
-            _ = recreateSwapchain(surface, surface.width, surface.height);
+            if (!recreateSwapchain(surface, surface.width, surface.height)) {
+                std.debug.print("[Z-GRAPHICS] beginCommandBuffer: recreateSwapchain failed\n", .{});
+                return null;
+            }
             acquire_result = c.vkAcquireNextImageKHR(surface.device, surface.swapchain, std.math.maxInt(u64), surface.image_available_semaphore, null, &surface.image_index);
             if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] vkAcquireNextImageKHR retry result={} image_index={}\n", .{ acquire_result, surface.image_index });
+            if (acquire_result != c.VK_SUCCESS and acquire_result != 1000001003) {
+                std.debug.print("[Z-GRAPHICS] beginCommandBuffer: retried vkAcquireNextImageKHR failed result={d}\n", .{acquire_result});
+                return null;
+            }
         }
     }
 
@@ -288,9 +295,20 @@ pub fn submitCommandBuffer(surface: *VulkanSurface, cmd: *VulkanCommandBuffer) v
         submit_info.pSignalSemaphores = @as(?*const anyopaque, @ptrCast(&signal_semaphore));
     }
 
-    _ = c.vkResetFences(surface.device, 1, @as([*]const c.VkFence, @ptrCast(&surface.fence)));
-    _ = c.vkQueueSubmit(surface.graphics_queue, 1, @as([*]const c.VkSubmitInfo, @ptrCast(&submit_info)), surface.fence);
-    _ = c.vkWaitForFences(surface.device, 1, @as([*]const c.VkFence, @ptrCast(&surface.fence)), c.VK_TRUE, std.math.maxInt(u64));
+    const reset_res = c.vkResetFences(surface.device, 1, @as([*]const c.VkFence, @ptrCast(&surface.fence)));
+    if (reset_res != c.VK_SUCCESS) {
+        std.debug.print("[Z-GRAPHICS] submitCommandBuffer: vkResetFences failed result={d}\n", .{reset_res});
+        return;
+    }
+    const submit_res = c.vkQueueSubmit(surface.graphics_queue, 1, @as([*]const c.VkSubmitInfo, @ptrCast(&submit_info)), surface.fence);
+    if (submit_res != c.VK_SUCCESS) {
+        std.debug.print("[Z-GRAPHICS] submitCommandBuffer: vkQueueSubmit failed result={d}\n", .{submit_res});
+        return;
+    }
+    const wait_res = c.vkWaitForFences(surface.device, 1, @as([*]const c.VkFence, @ptrCast(&surface.fence)), c.VK_TRUE, std.math.maxInt(u64));
+    if (wait_res != c.VK_SUCCESS) {
+        std.debug.print("[Z-GRAPHICS] submitCommandBuffer: vkWaitForFences failed result={d}\n", .{wait_res});
+    }
 }
 
 pub fn cmdBindTexture(cmd: *VulkanCommandBuffer, texture: *VulkanTexture, binding: u32) void {

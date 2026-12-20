@@ -115,26 +115,14 @@ pub fn resize(state: *CompositorState, new_width: u32, new_height: u32) bool {
         return true;
     }
 
-    if (state.vertex_buffer) |vb| {
-        zg.ZG_DestroyBuffer(old_surface, vb);
-        state.vertex_buffer = null;
-    }
-    if (state.pipeline) |pipeline| {
-        zg.ZG_DestroyPipeline(old_surface, pipeline);
-        state.pipeline = null;
-    }
-    zg.ZG_DestroySurface(old_surface);
-    state.surface = null;
-
     const new_surface = zg.ZG_CreateSurface(null, new_width, new_height) orelse return false;
-    state.surface = new_surface;
-    state.width = new_width;
-    state.height = new_height;
+    var actual_width = new_width;
+    var actual_height = new_height;
     if (builtin.os.tag == .linux or builtin.os.tag == .macos) {
         // Read back the size the backend actually created the surface at.
         const new_surf: *const zg.ZawraGraphicsSurface = @ptrCast(@alignCast(new_surface));
-        if (new_surf.width != 0) state.width = new_surf.width;
-        if (new_surf.height != 0) state.height = new_surf.height;
+        if (new_surf.width != 0) actual_width = new_surf.width;
+        if (new_surf.height != 0) actual_height = new_surf.height;
     }
 
     const vert = shaders.vert;
@@ -145,11 +133,36 @@ pub fn resize(state: *CompositorState, new_width: u32, new_height: u32) bool {
         .pixel_shader = frag.ptr,
         .pixel_shader_len = frag.len,
     };
-    state.pipeline = zg.ZG_CreatePipeline(new_surface, &desc) orelse return false;
+    const new_pipeline = zg.ZG_CreatePipeline(new_surface, &desc) orelse {
+        zg.ZG_DestroySurface(new_surface);
+        return false;
+    };
 
-    const new_vb = zg.ZG_CreateBuffer(new_surface, @sizeOf(@TypeOf(quad_vertices)), zg.BufferType.Vertex) orelse return false;
+    const new_vb = zg.ZG_CreateBuffer(new_surface, @sizeOf(@TypeOf(quad_vertices)), zg.BufferType.Vertex) orelse {
+        zg.ZG_DestroyPipeline(new_surface, new_pipeline);
+        zg.ZG_DestroySurface(new_surface);
+        return false;
+    };
+    if (!zg.ZG_UploadBuffer(new_surface, new_vb, &quad_vertices, @sizeOf(@TypeOf(quad_vertices)))) {
+        zg.ZG_DestroyBuffer(new_surface, new_vb);
+        zg.ZG_DestroyPipeline(new_surface, new_pipeline);
+        zg.ZG_DestroySurface(new_surface);
+        return false;
+    }
+
+    if (state.vertex_buffer) |vb| {
+        zg.ZG_DestroyBuffer(old_surface, vb);
+    }
+    if (state.pipeline) |pipeline| {
+        zg.ZG_DestroyPipeline(old_surface, pipeline);
+    }
+    zg.ZG_DestroySurface(old_surface);
+
+    state.surface = new_surface;
+    state.pipeline = new_pipeline;
     state.vertex_buffer = new_vb;
-    _ = zg.ZG_UploadBuffer(new_surface, new_vb, &quad_vertices, @sizeOf(@TypeOf(quad_vertices)));
+    state.width = actual_width;
+    state.height = actual_height;
 
     return true;
 }

@@ -232,11 +232,11 @@ pub fn createPipeline(surface: *VulkanSurface, desc: *const @import("../lib.zig"
         std.debug.print("[Z-GRAPHICS] createPipeline: failed to create vert_module\n", .{});
         return null;
     };
+    defer c.vkDestroyShaderModule(surface.device, vert_module, null);
     const frag_module = createShaderModule(surface.device, frag_code) orelse {
         std.debug.print("[Z-GRAPHICS] createPipeline: failed to create frag_module\n", .{});
         return null;
     };
-    defer c.vkDestroyShaderModule(surface.device, vert_module, null);
     defer c.vkDestroyShaderModule(surface.device, frag_module, null);
 
     const shader_stages = [_]c.VkPipelineShaderStageCreateInfo{
@@ -326,6 +326,8 @@ pub fn createPipeline(surface: *VulkanSurface, desc: *const @import("../lib.zig"
 
     if (c.vkCreatePipelineLayout(surface.device, &pipeline_layout_info, null, &pipeline_layout) != c.VK_SUCCESS) {
         std.debug.print("[Z-GRAPHICS] createPipeline: vkCreatePipelineLayout failed\n", .{});
+        surface.descriptor_set_layout = null;
+        c.vkDestroyDescriptorSetLayout(surface.device, descriptor_set_layout, null);
         return null;
     }
 
@@ -351,10 +353,19 @@ pub fn createPipeline(surface: *VulkanSurface, desc: *const @import("../lib.zig"
     var graphics_pipeline: c.VkPipeline = null;
     if (c.vkCreateGraphicsPipelines(surface.device, null, 1, @as([*]const c.VkGraphicsPipelineCreateInfo, @ptrCast(&pipeline_info)), null, &graphics_pipeline) != c.VK_SUCCESS) {
         std.debug.print("[Z-GRAPHICS] createPipeline: vkCreateGraphicsPipelines failed\n", .{});
+        c.vkDestroyPipelineLayout(surface.device, pipeline_layout, null);
+        surface.descriptor_set_layout = null;
+        c.vkDestroyDescriptorSetLayout(surface.device, descriptor_set_layout, null);
         return null;
     }
 
-    const vulkan_pipeline = std.heap.page_allocator.create(VulkanPipeline) catch return null;
+    const vulkan_pipeline = std.heap.page_allocator.create(VulkanPipeline) catch {
+        c.vkDestroyPipeline(surface.device, graphics_pipeline, null);
+        c.vkDestroyPipelineLayout(surface.device, pipeline_layout, null);
+        surface.descriptor_set_layout = null;
+        c.vkDestroyDescriptorSetLayout(surface.device, descriptor_set_layout, null);
+        return null;
+    };
     vulkan_pipeline.* = .{ .pipeline = graphics_pipeline, .layout = pipeline_layout, .vert_spirv = duplicateSpirv(vert_code), .frag_spirv = duplicateSpirv(frag_code) };
     storeSurfaceSnapshot(vulkan_pipeline, surface);
     storeBlendState(vulkan_pipeline, desc);
@@ -702,7 +713,13 @@ pub fn createPipelineFromShadersPublic(surface: *VulkanSurface, vert: *VulkanSha
         return null;
     }
 
-    const vulkan_pipeline = std.heap.page_allocator.create(VulkanPipeline) catch return null;
+    const vulkan_pipeline = std.heap.page_allocator.create(VulkanPipeline) catch {
+        c.vkDestroyPipeline(surface.device, graphics_pipeline, null);
+        c.vkDestroyPipelineLayout(surface.device, pipeline_layout, null);
+        surface.descriptor_set_layout = null;
+        c.vkDestroyDescriptorSetLayout(surface.device, descriptor_set_layout, null);
+        return null;
+    };
     // Pipeline owns its SPIR-V copies (from the modules' retained copies),
     // so it stays rebuildable after the caller destroys vert/frag modules.
     // Missing copies leave the pipeline non-rebuildable; cmdBindPipeline
@@ -878,7 +895,13 @@ pub fn createPipelineFromShadersWithLayout(
         return null;
     }
 
-    const vulkan_pipeline = std.heap.page_allocator.create(VulkanPipeline) catch return null;
+    const vulkan_pipeline = std.heap.page_allocator.create(VulkanPipeline) catch {
+        c.vkDestroyPipeline(surface.device, graphics_pipeline, null);
+        c.vkDestroyPipelineLayout(surface.device, pipeline_layout, null);
+        surface.descriptor_set_layout = null;
+        c.vkDestroyDescriptorSetLayout(surface.device, descriptor_set_layout, null);
+        return null;
+    };
     vulkan_pipeline.* = .{
         .pipeline = graphics_pipeline,
         .layout = pipeline_layout,

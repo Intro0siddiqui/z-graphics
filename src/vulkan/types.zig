@@ -389,14 +389,23 @@ pub fn createMsaaTargets(
         var mem_reqs: c.VkMemoryRequirements = undefined;
         c.vkGetImageMemoryRequirements(device, targets.color_image, &mem_reqs);
         const alloc_idx = findMemoryType(physical_device, mem_reqs.memoryTypeBits, c.VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT | c.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) orelse
-            findMemoryType(physical_device, mem_reqs.memoryTypeBits, c.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) orelse 0;
+            findMemoryType(physical_device, mem_reqs.memoryTypeBits, c.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) orelse {
+            destroyMsaaTargets(device, &targets);
+            return targets;
+        };
         const alloc = std.mem.zeroInit(c.VkMemoryAllocateInfo, .{
             .sType = c.VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
             .allocationSize = mem_reqs.size,
             .memoryTypeIndex = alloc_idx,
         });
         if (c.vkAllocateMemory(device, &alloc, null, &targets.color_memory) == c.VK_SUCCESS) {
-            _ = c.vkBindImageMemory(device, targets.color_image, targets.color_memory, 0);
+            if (c.vkBindImageMemory(device, targets.color_image, targets.color_memory, 0) != c.VK_SUCCESS) {
+                destroyMsaaTargets(device, &targets);
+                return targets;
+            }
+        } else {
+            destroyMsaaTargets(device, &targets);
+            return targets;
         }
         const view_info = std.mem.zeroInit(c.VkImageViewCreateInfo, .{
             .sType = c.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
@@ -425,14 +434,23 @@ pub fn createMsaaTargets(
         var mem_reqs: c.VkMemoryRequirements = undefined;
         c.vkGetImageMemoryRequirements(device, targets.depth_image, &mem_reqs);
         const alloc_idx = findMemoryType(physical_device, mem_reqs.memoryTypeBits, c.VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT | c.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) orelse
-            findMemoryType(physical_device, mem_reqs.memoryTypeBits, c.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) orelse 0;
+            findMemoryType(physical_device, mem_reqs.memoryTypeBits, c.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) orelse {
+            destroyMsaaTargets(device, &targets);
+            return targets;
+        };
         const alloc = std.mem.zeroInit(c.VkMemoryAllocateInfo, .{
             .sType = c.VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
             .allocationSize = mem_reqs.size,
             .memoryTypeIndex = alloc_idx,
         });
         if (c.vkAllocateMemory(device, &alloc, null, &targets.depth_memory) == c.VK_SUCCESS) {
-            _ = c.vkBindImageMemory(device, targets.depth_image, targets.depth_memory, 0);
+            if (c.vkBindImageMemory(device, targets.depth_image, targets.depth_memory, 0) != c.VK_SUCCESS) {
+                destroyMsaaTargets(device, &targets);
+                return targets;
+            }
+        } else {
+            destroyMsaaTargets(device, &targets);
+            return targets;
         }
         const view_info = std.mem.zeroInit(c.VkImageViewCreateInfo, .{
             .sType = c.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
