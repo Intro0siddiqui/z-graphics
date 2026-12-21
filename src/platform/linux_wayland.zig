@@ -728,7 +728,11 @@ pub fn dispatchEvents(state: *WaylandWindowState) void {
         .events = POLLIN,
         .revents = 0,
     };
-    const ready = poll(@ptrCast(&pfd), 1, 0);
+    const ready = while (true) {
+        const rc = poll(@ptrCast(&pfd), 1, 0);
+        if (rc < 0 and std.c.errno(rc) == .INTR) continue;
+        break rc;
+    };
     if (ready > 0 and (pfd.revents & POLLIN) != 0) {
         if (wl.wl_display_dispatch(state.display) < 0) {
             const err = wl.wl_display_get_error(state.display);
