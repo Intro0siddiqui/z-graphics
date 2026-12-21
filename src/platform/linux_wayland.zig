@@ -677,12 +677,32 @@ fn tickKeyRepeat(state: *WaylandWindowState) void {
 }
 
 pub fn flush(state: *WaylandWindowState) void {
-    _ = wl.wl_display_flush(state.display);
+    if (wl.wl_display_flush(state.display) < 0) {
+        const err = wl.wl_display_get_error(state.display);
+        if (err != 0) {
+            std.debug.print("[Z-GRAPHICS] FATAL: wl_display_flush failed (display error={d})\n", .{err});
+            state.should_close = true;
+            return;
+        }
+    }
+    if (wl.wl_display_dispatch_pending(state.display) < 0) {
+        const err = wl.wl_display_get_error(state.display);
+        std.debug.print("[Z-GRAPHICS] FATAL: wl_display_dispatch_pending failed (display error={d})\n", .{err});
+        state.should_close = true;
+        return;
+    }
     tickKeyRepeat(state);
 }
 
 pub fn dispatchEvents(state: *WaylandWindowState) void {
-    _ = wl.wl_display_flush(state.display);
+    if (wl.wl_display_flush(state.display) < 0) {
+        const err = wl.wl_display_get_error(state.display);
+        if (err != 0) {
+            std.debug.print("[Z-GRAPHICS] FATAL: wl_display_flush failed (display error={d})\n", .{err});
+            state.should_close = true;
+            return;
+        }
+    }
     var pfd = wl_pollfd{
         .fd = wl.wl_display_get_fd(state.display),
         .events = POLLIN,
@@ -690,9 +710,23 @@ pub fn dispatchEvents(state: *WaylandWindowState) void {
     };
     const ready = poll(@ptrCast(&pfd), 1, 0);
     if (ready > 0 and (pfd.revents & POLLIN) != 0) {
-        _ = wl.wl_display_dispatch(state.display);
+        if (wl.wl_display_dispatch(state.display) < 0) {
+            const err = wl.wl_display_get_error(state.display);
+            std.debug.print("[Z-GRAPHICS] FATAL: wl_display_dispatch failed (display error={d})\n", .{err});
+            state.should_close = true;
+            return;
+        }
+    } else if (ready < 0) {
+        std.debug.print("[Z-GRAPHICS] FATAL: poll(wl_display) failed (rc={d})\n", .{ready});
+        state.should_close = true;
+        return;
     } else {
-        _ = wl.wl_display_dispatch_pending(state.display);
+        if (wl.wl_display_dispatch_pending(state.display) < 0) {
+            const err = wl.wl_display_get_error(state.display);
+            std.debug.print("[Z-GRAPHICS] FATAL: wl_display_dispatch_pending failed (display error={d})\n", .{err});
+            state.should_close = true;
+            return;
+        }
     }
 
     tickKeyRepeat(state);
