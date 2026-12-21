@@ -436,6 +436,11 @@ const wm_base_listener = wl.xdg_wm_base_listener{
 fn xdg_surface_configure(data: ?*anyopaque, xdg_surface: ?*wl.xdg_surface, serial: u32) callconv(.c) void {
     const state: *WaylandWindowState = @ptrCast(@alignCast(data.?));
     wl.xdg_surface_ack_configure(xdg_surface, serial);
+    if (state.configured) {
+        // Complete the xdg-shell configure transaction even when width/height are unchanged
+        // (e.g. activated/deactivated on workspace switch); without commit(), River stalls on timed_out_acked.
+        wl.wl_surface_commit(state.surface);
+    }
     state.configured = true;
 }
 
