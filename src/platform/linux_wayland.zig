@@ -208,6 +208,20 @@ fn pointer_axis_discrete(data: ?*anyopaque, pointer: ?*wl.wl_pointer, axis: u32,
     _ = discrete;
 }
 
+fn pointer_axis_value120(data: ?*anyopaque, pointer: ?*wl.wl_pointer, axis: u32, value120: i32) callconv(.c) void {
+    _ = data;
+    _ = pointer;
+    _ = axis;
+    _ = value120;
+}
+
+fn pointer_axis_relative_direction(data: ?*anyopaque, pointer: ?*wl.wl_pointer, axis: u32, direction: u32) callconv(.c) void {
+    _ = data;
+    _ = pointer;
+    _ = axis;
+    _ = direction;
+}
+
 const pointer_listener = wl.wl_pointer_listener{
     .enter = pointer_enter,
     .leave = pointer_leave,
@@ -218,6 +232,8 @@ const pointer_listener = wl.wl_pointer_listener{
     .axis_source = pointer_axis_source,
     .axis_stop = pointer_axis_stop,
     .axis_discrete = pointer_axis_discrete,
+    .axis_value120 = pointer_axis_value120,
+    .axis_relative_direction = pointer_axis_relative_direction,
 };
 
 fn keyboard_keymap(data: ?*anyopaque, keyboard: ?*wl.wl_keyboard, format: u32, fd: i32, size: u32) callconv(.c) void {
@@ -380,7 +396,6 @@ const seat_listener = wl.wl_seat_listener{
 };
 
 fn registry_global(data: ?*anyopaque, reg: ?*wl.wl_registry, name: u32, interface: [*c]const u8, version: u32) callconv(.c) void {
-    _ = version;
     if (data == null or reg == null) return;
     const state: *WaylandWindowState = @ptrCast(@alignCast(data.?));
     const iface = std.mem.span(interface);
@@ -391,7 +406,7 @@ fn registry_global(data: ?*anyopaque, reg: ?*wl.wl_registry, name: u32, interfac
     } else if (std.mem.eql(u8, iface, "xdg_wm_base")) {
         state.wm_base = @ptrCast(wl.wl_registry_bind(reg, name, &wl.xdg_wm_base_interface, 1));
     } else if (std.mem.eql(u8, iface, "wl_seat")) {
-        state.seat = @ptrCast(wl.wl_registry_bind(reg, name, &wl.wl_seat_interface, 5));
+        state.seat = @ptrCast(wl.wl_registry_bind(reg, name, &wl.wl_seat_interface, @min(version, 9)));
         if (state.seat) |seat| {
             _ = wl.wl_seat_add_listener(seat, &seat_listener, state);
         }
