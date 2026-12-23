@@ -80,8 +80,14 @@ pub fn destroyState(state: *CompositorState) void {
 }
 
 pub fn resize(state: *CompositorState, new_width: u32, new_height: u32) bool {
-    const old_surface = state.surface orelse return false;
-    if (new_width == 0 or new_height == 0) return false;
+    const old_surface = state.surface orelse {
+        std.debug.print("[Z-GRAPHICS] CompositorState.resize: cannot resize with null surface ({d}x{d})\n", .{ new_width, new_height });
+        return false;
+    };
+    if (new_width == 0 or new_height == 0) {
+        std.debug.print("[Z-GRAPHICS] CompositorState.resize: refusing zero extent {d}x{d}\n", .{ new_width, new_height });
+        return false;
+    }
 
     // Only treat the surface as windowed when it actually has a window:
     // forcing this on macOS broke resizing headless (window == null) Metal
@@ -98,24 +104,27 @@ pub fn resize(state: *CompositorState, new_width: u32, new_height: u32) bool {
     } else false;
 
     if (is_windowed) {
-        if (builtin.os.tag == .linux) {
-            if (!zg.recreateSwapchainChecked(old_surface, new_width, new_height)) return false;
-            // Read back the clamped extent the driver actually granted.
-            const vk_surface: *const zg.ZawraGraphicsSurface = @ptrCast(@alignCast(old_surface));
-            state.width = vk_surface.width;
-            state.height = vk_surface.height;
-        } else if (builtin.os.tag == .macos) {
-            if (!zg.ZG_RecreateSwapchain(old_surface, new_width, new_height)) return false;
-            const metal_surface: *const zg.ZawraGraphicsSurface = @ptrCast(@alignCast(old_surface));
-            state.width = metal_surface.width;
-            state.height = metal_surface.height;
-        } else {
-            return false;
+        if (builtin.os.tag == .linux or builtin.os.tag == .macos) {
+            if (!zg.recreateSwapchainChecked(old_surface, new_width, new_height)) {
+                std.debug.print("[Z-GRAPHICS] CompositorState.resize: recreateSwapchain failed for windowed surface ({d}x{d}); keeping existing surface\n", .{ new_width, new_height });
+                return false;
+            }
+            // Read back the clamped extent the backend/driver actually granted.
+            const surf: *const zg.ZawraGraphicsSurface = @ptrCast(@alignCast(old_surface));
+            state.width = surf.width;
+            state.height = surf.height;
+            return true;
         }
-        return true;
+        std.debug.print("[Z-GRAPHICS] CompositorState.resize: windowed swapchain resize unsupported on {s} ({d}x{d}); keeping existing surface\n", .{ @tagName(builtin.os.tag), new_width, new_height });
+        return false;
     }
 
-    const new_surface = zg.ZG_CreateSurface(null, new_width, new_height) orelse return false;
+    // Headless path (window == null): build replacement surface and resources
+    // before tearing down the existing ones so state stays intact on failure.
+    const new_surface = zg.ZG_CreateSurface(null, new_width, new_height) orelse {
+        std.debug.print("[Z-GRAPHICS] CompositorState.resize: ZG_CreateSurface(null, {d}, {d}) failed; keeping existing headless surface\n", .{ new_width, new_height });
+        return false;
+    };
     var actual_width = new_width;
     var actual_height = new_height;
     if (builtin.os.tag == .linux or builtin.os.tag == .macos) {
@@ -134,16 +143,19 @@ pub fn resize(state: *CompositorState, new_width: u32, new_height: u32) bool {
         .pixel_shader_len = frag.len,
     };
     const new_pipeline = zg.ZG_CreatePipeline(new_surface, &desc) orelse {
+        std.debug.print("[Z-GRAPHICS] CompositorState.resize: ZG_CreatePipeline failed for headless surface ({d}x{d}); destroying replacement surface\n", .{ actual_width, actual_height });
         zg.ZG_DestroySurface(new_surface);
         return false;
     };
 
     const new_vb = zg.ZG_CreateBuffer(new_surface, @sizeOf(@TypeOf(quad_vertices)), zg.BufferType.Vertex) orelse {
+        std.debug.print("[Z-GRAPHICS] CompositorState.resize: ZG_CreateBuffer failed for headless surface ({d}x{d}); destroying replacement resources\n", .{ actual_width, actual_height });
         zg.ZG_DestroyPipeline(new_surface, new_pipeline);
         zg.ZG_DestroySurface(new_surface);
         return false;
     };
     if (!zg.ZG_UploadBuffer(new_surface, new_vb, &quad_vertices, @sizeOf(@TypeOf(quad_vertices)))) {
+        std.debug.print("[Z-GRAPHICS] CompositorState.resize: ZG_UploadBuffer failed for headless surface ({d}x{d}); destroying replacement resources\n", .{ actual_width, actual_height });
         zg.ZG_DestroyBuffer(new_surface, new_vb);
         zg.ZG_DestroyPipeline(new_surface, new_pipeline);
         zg.ZG_DestroySurface(new_surface);
@@ -187,4 +199,58 @@ pub export fn ZG_CompositorResize(state: *CompositorState, new_width: u32, new_h
 pub export fn ZG_CompositorGetSurfaceHandle(state: *CompositorState) ?zg.ZawraGraphicsHandle {
     if (state.surface) |s| return s;
     return null;
+}
+
+test "resize rejects null surface and zero extents without mutating state" {
+    var null_state = CompositorState{
+        .surface = null,
+        .pipeline = null,
+        .vertex_buffer = null,
+        .width = 640,
+        .height = 480,
+    };
+    try std.testing.expect(!resize(&null_state, 800, 600));
+    try std.testing.expectEqual(@as(u32, 640), null_state.width);
+    try std.testing.expectEqual(@as(u32, 480), null_state.height);
+
+    var dummy: u8 = 0;
+    var state = CompositorState{
+        .surface = @ptrCast(&dummy),
+        .pipeline = null,
+        .vertex_buffer = null,
+        .width = 640,
+        .height = 480,
+    };
+    try std.testing.expect(!resize(&state, 0, 600));
+    try std.testing.expect(!resize(&state, 800, 0));
+    try std.testing.expectEqual(@as(?zg.ZawraGraphicsHandle, @ptrCast(&dummy)), state.surface);
+    try std.testing.expectEqual(@as(u32, 640), state.width);
+    try std.testing.expectEqual(@as(u32, 480), state.height);
+}
+
+test "windowed resize failure preserves existing surface and dimensions" {
+    if (builtin.os.tag != .linux) return;
+
+    var fake_surface: zg.ZawraGraphicsSurface = undefined;
+    var fake_window: u8 = 0;
+    fake_surface.device = null;
+    fake_surface.swapchain = null;
+    fake_surface.window = @ptrCast(&fake_window);
+    fake_surface.width = 800;
+    fake_surface.height = 600;
+
+    const handle: zg.ZawraGraphicsHandle = @ptrCast(&fake_surface);
+    var state = CompositorState{
+        .surface = handle,
+        .pipeline = null,
+        .vertex_buffer = null,
+        .width = 800,
+        .height = 600,
+    };
+
+    try std.testing.expect(!resize(&state, 1024, 768));
+    try std.testing.expectEqual(@as(?zg.ZawraGraphicsHandle, handle), state.surface);
+    try std.testing.expectEqual(@as(u32, 800), state.width);
+    try std.testing.expectEqual(@as(u32, 600), state.height);
+    try std.testing.expect(fake_surface.window != null);
 }
