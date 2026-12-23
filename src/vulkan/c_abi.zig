@@ -1398,12 +1398,31 @@ pub const ExternalSurfaceInfo = extern struct {
     handle: ExternalSurfaceHandle = .{ .fd = -1 },
 };
 
+pub const WindowBackendKind = enum(u32) {
+    none = 0,
+    wayland = 1,
+    x11 = 2,
+    cocoa = 3,
+    win32 = 4,
+    android = 5,
+};
+
 test "ExternalSurfaceKind enum values match C ABI contract" {
     try std.testing.expectEqual(@as(u32, 0), @backingInt(ExternalSurfaceKind.none));
     try std.testing.expectEqual(@as(u32, 1), @backingInt(ExternalSurfaceKind.linux_dmabuf));
     try std.testing.expectEqual(@as(u32, 2), @backingInt(ExternalSurfaceKind.macos_iosurface));
     try std.testing.expectEqual(@as(u32, 3), @backingInt(ExternalSurfaceKind.windows_handle));
     try std.testing.expectEqual(@as(usize, 4), @sizeOf(ExternalSurfaceKind));
+}
+
+test "WindowBackendKind enum values match C ABI contract" {
+    try std.testing.expectEqual(@as(u32, 0), @backingInt(WindowBackendKind.none));
+    try std.testing.expectEqual(@as(u32, 1), @backingInt(WindowBackendKind.wayland));
+    try std.testing.expectEqual(@as(u32, 2), @backingInt(WindowBackendKind.x11));
+    try std.testing.expectEqual(@as(u32, 3), @backingInt(WindowBackendKind.cocoa));
+    try std.testing.expectEqual(@as(u32, 4), @backingInt(WindowBackendKind.win32));
+    try std.testing.expectEqual(@as(u32, 5), @backingInt(WindowBackendKind.android));
+    try std.testing.expectEqual(@as(usize, 4), @sizeOf(WindowBackendKind));
 }
 
 test "ExternalSurfaceInfo extern struct layout and defaults" {

@@ -31,6 +31,9 @@ export fn _force_zgraphics_exports() void {
     _ = ZG_GetWaylandSurface;
     _ = ZG_GetWaylandSubcompositor;
     _ = ZG_GetWaylandCompositor;
+    _ = ZG_GetWindowBackendKind;
+    _ = ZG_GetNativeDisplayHandle;
+    _ = ZG_GetNativeSurfaceHandle;
     _ = ZG_SetChildSurfaceDesync;
     _ = ZG_SetChildSurfacePassthroughInput;
     _ = ZG_ShowChildSurface;
@@ -300,6 +303,71 @@ pub export fn ZG_GetWaylandSubcompositor(window: ?ZawraGraphicsHandle) ?*anyopaq
 
 pub export fn ZG_GetWaylandCompositor(window: ?ZawraGraphicsHandle) ?*anyopaque {
     if (builtin.os.tag == .linux) return vulkan.getWaylandCompositor(window);
+    return null;
+}
+
+pub const WindowBackendKind = c_abi.WindowBackendKind;
+
+/// Returns the platform-native WindowBackendKind discriminant for this build target.
+pub export fn ZG_GetWindowBackendKind() callconv(.c) u32 {
+    return switch (builtin.os.tag) {
+        .linux => if (builtin.abi.isAndroid())
+            @backingInt(WindowBackendKind.android)
+        else
+            @backingInt(WindowBackendKind.wayland),
+        .macos => @backingInt(WindowBackendKind.cocoa),
+        .windows => @backingInt(WindowBackendKind.win32),
+        else => @backingInt(WindowBackendKind.none),
+    };
+}
+
+/// Returns the native display handle for `window`.
+///
+/// On Linux (non-Android), dispatches to `ZG_GetWaylandDisplay`.
+/// On Android, macOS, Windows, and other OS targets, logs an explicit
+/// unsupported-backend error and returns null until native windowing is wired.
+pub export fn ZG_GetNativeDisplayHandle(window: ?ZawraGraphicsHandle) callconv(.c) ?*anyopaque {
+    if (builtin.os.tag == .linux and !builtin.abi.isAndroid()) {
+        return ZG_GetWaylandDisplay(window);
+    }
+    if (builtin.os.tag == .linux and builtin.abi.isAndroid()) {
+        std.log.err("[Z-GRAPHICS] ZG_GetNativeDisplayHandle: unsupported backend on Android (ANativeWindow display query not yet implemented)", .{});
+        return null;
+    }
+    if (builtin.os.tag == .macos) {
+        std.log.err("[Z-GRAPHICS] ZG_GetNativeDisplayHandle: unsupported backend on macOS (Cocoa display query not yet implemented)", .{});
+        return null;
+    }
+    if (builtin.os.tag == .windows) {
+        std.log.err("[Z-GRAPHICS] ZG_GetNativeDisplayHandle: unsupported backend on Windows (Win32 display query not yet implemented)", .{});
+        return null;
+    }
+    std.log.err("[Z-GRAPHICS] ZG_GetNativeDisplayHandle: unsupported OS target", .{});
+    return null;
+}
+
+/// Returns the native surface handle for `window`.
+///
+/// On Linux (non-Android), dispatches to `ZG_GetWaylandSurface`.
+/// On Android, macOS, Windows, and other OS targets, logs an explicit
+/// unsupported-backend error and returns null until native windowing is wired.
+pub export fn ZG_GetNativeSurfaceHandle(window: ?ZawraGraphicsHandle) callconv(.c) ?*anyopaque {
+    if (builtin.os.tag == .linux and !builtin.abi.isAndroid()) {
+        return ZG_GetWaylandSurface(window);
+    }
+    if (builtin.os.tag == .linux and builtin.abi.isAndroid()) {
+        std.log.err("[Z-GRAPHICS] ZG_GetNativeSurfaceHandle: unsupported backend on Android (ANativeWindow surface query not yet implemented)", .{});
+        return null;
+    }
+    if (builtin.os.tag == .macos) {
+        std.log.err("[Z-GRAPHICS] ZG_GetNativeSurfaceHandle: unsupported backend on macOS (Cocoa surface query not yet implemented)", .{});
+        return null;
+    }
+    if (builtin.os.tag == .windows) {
+        std.log.err("[Z-GRAPHICS] ZG_GetNativeSurfaceHandle: unsupported backend on Windows (Win32 surface query not yet implemented)", .{});
+        return null;
+    }
+    std.log.err("[Z-GRAPHICS] ZG_GetNativeSurfaceHandle: unsupported OS target", .{});
     return null;
 }
 
@@ -1249,4 +1317,26 @@ test "ExternalSurfaceInfo layout matches C ABI expectations" {
     try std.testing.expectEqual(@as(usize, 24), @offsetOf(ExternalSurfaceInfo, "modifier"));
     try std.testing.expectEqual(@as(usize, 32), @offsetOf(ExternalSurfaceInfo, "handle"));
     try std.testing.expectEqual(@as(usize, 40), @sizeOf(ExternalSurfaceInfo));
+}
+
+test "ZG_GetWindowBackendKind matches target OS and ABI" {
+    const expected: u32 = switch (builtin.os.tag) {
+        .linux => if (builtin.abi.isAndroid())
+            @backingInt(WindowBackendKind.android)
+        else
+            @backingInt(WindowBackendKind.wayland),
+        .macos => @backingInt(WindowBackendKind.cocoa),
+        .windows => @backingInt(WindowBackendKind.win32),
+        else => @backingInt(WindowBackendKind.none),
+    };
+    try std.testing.expectEqual(expected, ZG_GetWindowBackendKind());
+}
+
+test "WindowBackendKind enum values re-exported from lib.zig" {
+    try std.testing.expectEqual(@as(u32, 0), @backingInt(WindowBackendKind.none));
+    try std.testing.expectEqual(@as(u32, 1), @backingInt(WindowBackendKind.wayland));
+    try std.testing.expectEqual(@as(u32, 2), @backingInt(WindowBackendKind.x11));
+    try std.testing.expectEqual(@as(u32, 3), @backingInt(WindowBackendKind.cocoa));
+    try std.testing.expectEqual(@as(u32, 4), @backingInt(WindowBackendKind.win32));
+    try std.testing.expectEqual(@as(u32, 5), @backingInt(WindowBackendKind.android));
 }
