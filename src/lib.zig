@@ -6,6 +6,7 @@ const builtin = @import("builtin");
 const vulkan = if (builtin.os.tag == .linux) @import("vulkan.zig") else struct {};
 const macos_metal = if (builtin.os.tag == .macos) @import("macos_metal.zig") else struct {};
 const windows_d3d12 = if (builtin.os.tag == .windows) @import("windows_d3d12.zig") else struct {};
+const c_abi = @import("vulkan/c_abi.zig");
 const compositor = @import("renderer.zig");
 pub const platform = @import("platform.zig");
 pub const setChildSurfaceDesync = platform.setChildSurfaceDesync;
@@ -24,6 +25,8 @@ export fn _force_zgraphics_exports() void {
     _ = ZG_ExportSurfaceSharedHandle;
     _ = ZG_ExportSurfaceFD;
     _ = ZG_ExportSurfaceIOSurface;
+    _ = ZG_GetExternalSurfaceKind;
+    _ = ZG_ImportTextureSurface;
     _ = ZG_GetWaylandDisplay;
     _ = ZG_GetWaylandSurface;
     _ = ZG_GetWaylandSubcompositor;
@@ -455,6 +458,63 @@ pub export fn ZG_ImportTextureDMABuf(
         return null;
     }
     if (builtin.os.tag == .linux) return @ptrCast(vulkan.importTextureDMABuf(@ptrCast(@alignCast(handle.?)), info));
+    return null;
+}
+
+pub const ExternalSurfaceKind = c_abi.ExternalSurfaceKind;
+pub const ExternalSurfaceHandle = c_abi.ExternalSurfaceHandle;
+pub const ExternalSurfaceInfo = c_abi.ExternalSurfaceInfo;
+
+/// Returns the platform-native ExternalSurfaceKind discriminant for this build target.
+pub export fn ZG_GetExternalSurfaceKind() callconv(.c) u32 {
+    return switch (builtin.os.tag) {
+        .linux => @backingInt(ExternalSurfaceKind.linux_dmabuf),
+        .macos => @backingInt(ExternalSurfaceKind.macos_iosurface),
+        .windows => @backingInt(ExternalSurfaceKind.windows_handle),
+        else => @backingInt(ExternalSurfaceKind.none),
+    };
+}
+
+/// Imports a platform-neutral external surface descriptor as a texture.
+///
+/// On Linux, dispatches `linux_dmabuf` surfaces to `ZG_ImportTextureDMABuf`
+/// (taking ownership of `info.handle.fd`: transferred on success, closed on failure).
+/// On macOS/Windows (and mismatched surface kinds), logs an explicit unsupported-backend
+/// error and returns null.
+pub export fn ZG_ImportTextureSurface(
+    handle: ?ZawraGraphicsHandle,
+    info: ?*const ExternalSurfaceInfo,
+) callconv(.c) ?ZawraGraphicsTexture {
+    if (info == null) {
+        std.log.err("[Z-GRAPHICS] ZG_ImportTextureSurface: info is null", .{});
+        return null;
+    }
+    const surface_info = info.?;
+    if (builtin.os.tag == .linux) {
+        if (surface_info.kind != .linux_dmabuf) {
+            std.log.err("[Z-GRAPHICS] ZG_ImportTextureSurface: unsupported surface kind {d} on Linux (expected linux_dmabuf=1)", .{@backingInt(surface_info.kind)});
+            return null;
+        }
+        const dmabuf_info = ZawraGraphicsDMABufInfo{
+            .fd = surface_info.handle.fd,
+            .width = surface_info.width,
+            .height = surface_info.height,
+            .stride = surface_info.stride,
+            .offset = surface_info.offset,
+            .drm_format = surface_info.format,
+            .drm_modifier = surface_info.modifier,
+        };
+        return ZG_ImportTextureDMABuf(handle, &dmabuf_info);
+    }
+    if (builtin.os.tag == .macos) {
+        std.log.err("[Z-GRAPHICS] ZG_ImportTextureSurface: unsupported backend on macOS (Metal IOSurface import not yet implemented, kind={d})", .{@backingInt(surface_info.kind)});
+        return null;
+    }
+    if (builtin.os.tag == .windows) {
+        std.log.err("[Z-GRAPHICS] ZG_ImportTextureSurface: unsupported backend on Windows (D3D12 NT HANDLE import not yet implemented, kind={d})", .{@backingInt(surface_info.kind)});
+        return null;
+    }
+    std.log.err("[Z-GRAPHICS] ZG_ImportTextureSurface: unsupported OS target (kind={d})", .{@backingInt(surface_info.kind)});
     return null;
 }
 
@@ -1167,4 +1227,26 @@ pub export fn ZG_FramebufferAttachRenderbuffer(
         );
     }
     return false;
+}
+
+test "ZG_GetExternalSurfaceKind matches target OS" {
+    const expected: u32 = switch (builtin.os.tag) {
+        .linux => @backingInt(ExternalSurfaceKind.linux_dmabuf),
+        .macos => @backingInt(ExternalSurfaceKind.macos_iosurface),
+        .windows => @backingInt(ExternalSurfaceKind.windows_handle),
+        else => @backingInt(ExternalSurfaceKind.none),
+    };
+    try std.testing.expectEqual(expected, ZG_GetExternalSurfaceKind());
+}
+
+test "ExternalSurfaceInfo layout matches C ABI expectations" {
+    try std.testing.expectEqual(@as(usize, 0), @offsetOf(ExternalSurfaceInfo, "kind"));
+    try std.testing.expectEqual(@as(usize, 4), @offsetOf(ExternalSurfaceInfo, "width"));
+    try std.testing.expectEqual(@as(usize, 8), @offsetOf(ExternalSurfaceInfo, "height"));
+    try std.testing.expectEqual(@as(usize, 12), @offsetOf(ExternalSurfaceInfo, "stride"));
+    try std.testing.expectEqual(@as(usize, 16), @offsetOf(ExternalSurfaceInfo, "offset"));
+    try std.testing.expectEqual(@as(usize, 20), @offsetOf(ExternalSurfaceInfo, "format"));
+    try std.testing.expectEqual(@as(usize, 24), @offsetOf(ExternalSurfaceInfo, "modifier"));
+    try std.testing.expectEqual(@as(usize, 32), @offsetOf(ExternalSurfaceInfo, "handle"));
+    try std.testing.expectEqual(@as(usize, 40), @sizeOf(ExternalSurfaceInfo));
 }

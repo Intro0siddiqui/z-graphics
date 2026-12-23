@@ -1373,3 +1373,53 @@ pub const VertexAttribute = extern struct {
     format: u32,
     offset: u32,
 };
+
+pub const ExternalSurfaceKind = enum(u32) {
+    none = 0,
+    linux_dmabuf = 1,
+    macos_iosurface = 2,
+    windows_handle = 3,
+};
+
+pub const ExternalSurfaceHandle = extern union {
+    fd: i32,
+    iosurface_id: u32,
+    win32_handle: ?*anyopaque,
+};
+
+pub const ExternalSurfaceInfo = extern struct {
+    kind: ExternalSurfaceKind = .none,
+    width: u32 = 0,
+    height: u32 = 0,
+    stride: u32 = 0,
+    offset: u32 = 0,
+    format: u32 = 0,
+    modifier: u64 = 0,
+    handle: ExternalSurfaceHandle = .{ .fd = -1 },
+};
+
+test "ExternalSurfaceKind enum values match C ABI contract" {
+    try std.testing.expectEqual(@as(u32, 0), @backingInt(ExternalSurfaceKind.none));
+    try std.testing.expectEqual(@as(u32, 1), @backingInt(ExternalSurfaceKind.linux_dmabuf));
+    try std.testing.expectEqual(@as(u32, 2), @backingInt(ExternalSurfaceKind.macos_iosurface));
+    try std.testing.expectEqual(@as(u32, 3), @backingInt(ExternalSurfaceKind.windows_handle));
+    try std.testing.expectEqual(@as(usize, 4), @sizeOf(ExternalSurfaceKind));
+}
+
+test "ExternalSurfaceInfo extern struct layout and defaults" {
+    try std.testing.expectEqual(@as(usize, 0), @offsetOf(ExternalSurfaceInfo, "kind"));
+    try std.testing.expectEqual(@as(usize, 4), @offsetOf(ExternalSurfaceInfo, "width"));
+    try std.testing.expectEqual(@as(usize, 8), @offsetOf(ExternalSurfaceInfo, "height"));
+    try std.testing.expectEqual(@as(usize, 12), @offsetOf(ExternalSurfaceInfo, "stride"));
+    try std.testing.expectEqual(@as(usize, 16), @offsetOf(ExternalSurfaceInfo, "offset"));
+    try std.testing.expectEqual(@as(usize, 20), @offsetOf(ExternalSurfaceInfo, "format"));
+    try std.testing.expectEqual(@as(usize, 24), @offsetOf(ExternalSurfaceInfo, "modifier"));
+    try std.testing.expectEqual(@as(usize, 32), @offsetOf(ExternalSurfaceInfo, "handle"));
+    try std.testing.expectEqual(@as(usize, 8), @alignOf(ExternalSurfaceInfo));
+    try std.testing.expectEqual(@as(usize, 40), @sizeOf(ExternalSurfaceInfo));
+
+    const info = ExternalSurfaceInfo{};
+    try std.testing.expectEqual(ExternalSurfaceKind.none, info.kind);
+    try std.testing.expectEqual(@as(i32, -1), info.handle.fd);
+    try std.testing.expectEqual(@as(u64, 0), info.modifier);
+}
