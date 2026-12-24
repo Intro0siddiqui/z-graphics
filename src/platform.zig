@@ -30,6 +30,14 @@ pub fn detachChildSurface(child_surface: ?*anyopaque) void {
     backend.detachChildSurface(child_surface);
 }
 
+pub fn getWindowPollFd(window: ?*anyopaque) i32 {
+    return backend.getWindowPollFd(window);
+}
+
+pub fn getNextRepeatTimeoutMs(window: ?*anyopaque) i32 {
+    return backend.getNextRepeatTimeoutMs(window);
+}
+
 test "child-surface helpers handle null pointers safely" {
     setChildSurfaceDesync(null);
     setChildSurfacePassthroughInput(null, null);
@@ -49,4 +57,14 @@ test "child-surface helpers accept non-null opaque handles in test mode" {
     showChildSurface(ptr_a, null, 0, 0);
     hideChildSurface(ptr_a, ptr_b);
     detachChildSurface(ptr_a);
+}
+
+test "event loop helpers return -1 for null and stub handles" {
+    const std = @import("std");
+    var dummy: u8 = 0;
+    const ptr: ?*anyopaque = @ptrCast(&dummy);
+    try std.testing.expectEqual(@as(i32, -1), getWindowPollFd(null));
+    try std.testing.expectEqual(@as(i32, -1), getWindowPollFd(ptr));
+    try std.testing.expectEqual(@as(i32, -1), getNextRepeatTimeoutMs(null));
+    try std.testing.expectEqual(@as(i32, -1), getNextRepeatTimeoutMs(ptr));
 }

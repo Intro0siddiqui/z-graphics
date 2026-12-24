@@ -14,6 +14,8 @@ pub const setChildSurfacePassthroughInput = platform.setChildSurfacePassthroughI
 pub const showChildSurface = platform.showChildSurface;
 pub const hideChildSurface = platform.hideChildSurface;
 pub const detachChildSurface = platform.detachChildSurface;
+pub const getWindowPollFd = platform.getWindowPollFd;
+pub const getNextRepeatTimeoutMs = platform.getNextRepeatTimeoutMs;
 
 export fn _force_zgraphics_exports() void {
     _ = compositor.ZG_CompositorInitialize;
@@ -31,6 +33,8 @@ export fn _force_zgraphics_exports() void {
     _ = ZG_GetWaylandSurface;
     _ = ZG_GetWaylandSubcompositor;
     _ = ZG_GetWaylandCompositor;
+    _ = ZG_GetWindowPollFd;
+    _ = ZG_GetNextRepeatTimeoutMs;
     _ = ZG_GetWindowBackendKind;
     _ = ZG_GetNativeDisplayHandle;
     _ = ZG_GetNativeSurfaceHandle;
@@ -284,6 +288,26 @@ pub export fn ZG_ShouldClose(window: ?ZawraGraphicsHandle) bool {
         return vulkan.shouldClose(@ptrCast(@alignCast(window)));
     }
     return false;
+}
+
+/// Returns the Wayland display file descriptor for polling on desktop Linux,
+/// or -1 if `window` is null, headless, or on a non-Wayland backend.
+pub export fn ZG_GetWindowPollFd(window: ?ZawraGraphicsHandle) callconv(.c) i32 {
+    if (window == null) return -1;
+    if (builtin.os.tag == .linux and !builtin.abi.isAndroid()) {
+        return vulkan.getWindowPollFd(window);
+    }
+    return -1;
+}
+
+/// Returns milliseconds until the next software key repeat event,
+/// or -1 if `window` is null, headless, non-Wayland, or no key repeat is active.
+pub export fn ZG_GetNextRepeatTimeoutMs(window: ?ZawraGraphicsHandle) callconv(.c) i32 {
+    if (window == null) return -1;
+    if (builtin.os.tag == .linux and !builtin.abi.isAndroid()) {
+        return vulkan.getNextRepeatTimeoutMs(window);
+    }
+    return -1;
 }
 
 pub export fn ZG_GetWaylandDisplay(window: ?ZawraGraphicsHandle) ?*anyopaque {

@@ -54,6 +54,20 @@ pub fn shouldClose(window: ?*anyopaque) bool {
     return false;
 }
 
+pub fn getWindowPollFd(window: ?*anyopaque) i32 {
+    if (window) |w| {
+        return wayland.getPollFd(@ptrCast(@alignCast(w)));
+    }
+    return -1;
+}
+
+pub fn getNextRepeatTimeoutMs(window: ?*anyopaque) i32 {
+    if (window) |w| {
+        return wayland.getNextRepeatTimeoutMs(@ptrCast(@alignCast(w)));
+    }
+    return -1;
+}
+
 pub fn setPointerCallback(cb: ?wayland.PointerEventFn) void {
     wayland.setPointerCallback(cb);
 }

@@ -668,6 +668,18 @@ pub fn shouldClose(state: *const WaylandWindowState) bool {
     return state.should_close;
 }
 
+pub fn getPollFd(state: *const WaylandWindowState) i32 {
+    return @intCast(wl.wl_display_get_fd(state.display));
+}
+
+pub fn getNextRepeatTimeoutMs(state: *const WaylandWindowState) i32 {
+    if (state.keyboard == null or state.repeat_rate <= 0) return -1;
+    const rkey = state.repeat_key orelse return -1;
+    if (rkey == 0) return -1;
+    const remaining = @max(@as(i64, 0), state.repeat_next_ms - nowMs());
+    return @intCast(@min(remaining, @as(i64, std.math.maxInt(i32))));
+}
+
 threadlocal var in_repeat_cb: bool = false;
 
 fn tickKeyRepeat(state: *WaylandWindowState) void {

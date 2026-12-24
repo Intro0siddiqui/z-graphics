@@ -24,3 +24,13 @@ pub fn hideChildSurface(subsurface: ?*anyopaque, parent_surface: ?*anyopaque) vo
 pub fn detachChildSurface(child_surface: ?*anyopaque) void {
     _ = child_surface;
 }
+
+pub fn getWindowPollFd(window: ?*anyopaque) i32 {
+    _ = window;
+    return -1;
+}
+
+pub fn getNextRepeatTimeoutMs(window: ?*anyopaque) i32 {
+    _ = window;
+    return -1;
+}

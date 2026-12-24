@@ -30,6 +30,16 @@ pub fn shouldClose(window: ?*anyopaque) bool {
     return platform.shouldClose(window);
 }
 
+pub fn getWindowPollFd(window: ?*anyopaque) i32 {
+    if (!is_desktop_linux) return -1;
+    return platform.getWindowPollFd(window);
+}
+
+pub fn getNextRepeatTimeoutMs(window: ?*anyopaque) i32 {
+    if (!is_desktop_linux) return -1;
+    return platform.getNextRepeatTimeoutMs(window);
+}
+
 pub fn setPointerCallback(cb: ?*const fn (u32, f32, f32, u32, u32) callconv(.c) void) void {
     if (is_desktop_linux) platform.setPointerCallback(cb);
 }

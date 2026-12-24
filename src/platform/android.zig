@@ -51,6 +51,16 @@ pub fn dispatchEvents(window: ?*anyopaque) void {
     _ = window;
 }
 
+pub fn getWindowPollFd(window: ?*anyopaque) i32 {
+    _ = window;
+    return -1;
+}
+
+pub fn getNextRepeatTimeoutMs(window: ?*anyopaque) i32 {
+    _ = window;
+    return -1;
+}
+
 pub fn setChildSurfaceDesync(subsurface: ?*anyopaque) void {
     _ = subsurface;
 }
