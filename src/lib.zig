@@ -43,6 +43,7 @@ export fn _force_zgraphics_exports() void {
     _ = ZG_ShowChildSurface;
     _ = ZG_HideChildSurface;
     _ = ZG_DetachChildSurface;
+    _ = ZG_CmdPushConstants;
 }
 
 /// The internal structure representing a graphics surface.
@@ -932,6 +933,24 @@ pub export fn ZG_CmdDrawInstanced(
     if (builtin.os.tag == .linux) vulkan.cmdDrawInstanced(@ptrCast(@alignCast(cmd)), vertex_count, instance_count, first_vertex, first_instance);
     if (builtin.os.tag == .macos) macos_metal.cmdDraw(@ptrCast(@alignCast(cmd)), vertex_count, instance_count, first_vertex, first_instance);
     if (builtin.os.tag == .windows) windows_d3d12.cmdDraw(@ptrCast(@alignCast(cmd)), vertex_count, instance_count, first_vertex, first_instance);
+}
+
+pub export fn ZG_CmdPushConstants(
+    cmd: ZawraGraphicsCommandBuffer,
+    pipeline: ZawraGraphicsPipeline,
+    stage_flags: u32,
+    offset: u32,
+    size: u32,
+    data: ?*const anyopaque,
+) void {
+    if (builtin.os.tag == .linux) vulkan.cmdPushConstants(
+        @ptrCast(@alignCast(cmd)),
+        @ptrCast(@alignCast(pipeline)),
+        stage_flags,
+        offset,
+        size,
+        data,
+    );
 }
 
 pub export fn ZG_CreatePipelineWithLayoutDesc(

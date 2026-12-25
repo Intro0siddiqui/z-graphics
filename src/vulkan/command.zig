@@ -8,6 +8,7 @@ const VulkanSurface = mod_types.VulkanSurface;
 const consumeAcquireSemaphore = mod_types.consumeAcquireSemaphore;
 const VulkanBuffer = mod_types.VulkanBuffer;
 const VulkanCommandBuffer = mod_types.VulkanCommandBuffer;
+const VulkanPipeline = mod_types.VulkanPipeline;
 const VulkanTexture = mod_types.VulkanTexture;
 const LayerPushConstants = mod_types.LayerPushConstants;
 const mod_surface = @import("surface.zig");
@@ -356,6 +357,20 @@ pub fn cmdBindVertexBuffers(cmd: *VulkanCommandBuffer, first_binding: u32, buffe
 pub fn cmdDrawInstanced(cmd: *VulkanCommandBuffer, vertex_count: u32, instance_count: u32, first_vertex: u32, first_instance: u32) void {
     if (builtin.os.tag != .linux) return;
     c.vkCmdDraw(cmd.cmd, vertex_count, instance_count, first_vertex, first_instance);
+}
+
+pub fn cmdPushConstants(
+    cmd: *VulkanCommandBuffer,
+    pipeline: *VulkanPipeline,
+    stage_flags: u32,
+    offset: u32,
+    size: u32,
+    data: ?*const anyopaque,
+) void {
+    if (builtin.os.tag != .linux) return;
+    if (data == null or size == 0) return;
+    const layout = pipeline.layout orelse return;
+    c.vkCmdPushConstants(cmd.cmd, layout, stage_flags, offset, size, data);
 }
 
 pub fn cmdCopyTexture(cmd: *VulkanCommandBuffer, src: *VulkanTexture, dst: *VulkanTexture) void {

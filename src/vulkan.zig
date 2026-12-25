@@ -92,6 +92,7 @@ pub const cmdBindVertexBuffer = command.cmdBindVertexBuffer;
 pub const cmdDraw = command.cmdDraw;
 pub const cmdBindVertexBuffers = command.cmdBindVertexBuffers;
 pub const cmdDrawInstanced = command.cmdDrawInstanced;
+pub const cmdPushConstants = command.cmdPushConstants;
 pub const cmdCopyTexture = command.cmdCopyTexture;
 pub const beginLayer = command.beginLayer;
 pub const endLayer = command.endLayer;
