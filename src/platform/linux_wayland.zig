@@ -10,6 +10,11 @@ const wl_pollfd = extern struct {
     revents: c_short,
 };
 const POLLIN: c_short = 0x0001;
+const POLLOUT: c_short = 0x0004;
+
+extern "c" fn wl_display_prepare_read(display: *wl.wl_display) callconv(.c) c_int;
+extern "c" fn wl_display_read_events(display: *wl.wl_display) callconv(.c) c_int;
+extern "c" fn wl_display_cancel_read(display: *wl.wl_display) callconv(.c) void;
 
 pub const PointerEventFn = *const fn (event_type: u32, x: f32, y: f32, button: u32, state: u32) callconv(.c) void;
 pub const ScrollEventFn = *const fn (x: f32, y: f32, delta_x: f64, delta_y: f64, source: u32, time_ms: u32, is_stop: u32) callconv(.c) void;
@@ -60,6 +65,8 @@ pub const WaylandWindowState = struct {
     shift_pressed: bool = false,
     ctrl_pressed: bool = false,
     alt_pressed: bool = false,
+    meta_pressed: bool = false,
+    caps_lock_active: bool = false,
     repeat_rate: i32 = 25,
     repeat_delay_ms: i32 = 400,
     repeat_key: ?u32 = null,
@@ -254,6 +261,16 @@ fn keyboard_enter(data: ?*anyopaque, keyboard: ?*wl.wl_keyboard, serial: u32, su
     _ = keys;
 }
 
+fn buildModifiers(state: *const WaylandWindowState) u32 {
+    var modifiers: u32 = 0;
+    if (state.shift_pressed) modifiers |= (1 << 0); // bit 0 = Shift
+    if (state.alt_pressed) modifiers |= (1 << 1); // bit 1 = Alt
+    if (state.ctrl_pressed) modifiers |= (1 << 2); // bit 2 = Ctrl
+    if (state.meta_pressed) modifiers |= (1 << 3); // bit 3 = Meta
+    if (state.caps_lock_active) modifiers |= (1 << 4); // bit 4 = CapsLock
+    return modifiers;
+}
+
 fn keyboard_leave(data: ?*anyopaque, keyboard: ?*wl.wl_keyboard, serial: u32, surface: ?*wl.wl_surface) callconv(.c) void {
     _ = keyboard;
     _ = serial;
@@ -263,6 +280,8 @@ fn keyboard_leave(data: ?*anyopaque, keyboard: ?*wl.wl_keyboard, serial: u32, su
     state.shift_pressed = false;
     state.ctrl_pressed = false;
     state.alt_pressed = false;
+    state.meta_pressed = false;
+    // Do NOT reset caps_lock_active on leave; wait for compositor keyboard_modifiers on enter.
     state.repeat_key = null;
 }
 
@@ -281,6 +300,8 @@ fn keyboard_key(data: ?*anyopaque, keyboard: ?*wl.wl_keyboard, serial: u32, time
         state.ctrl_pressed = is_down;
     } else if (key == 56 or key == 100) { // KEY_LEFTALT, KEY_RIGHTALT
         state.alt_pressed = is_down;
+    } else if (key == 125 or key == 126) { // KEY_LEFTMETA, KEY_RIGHTMETA
+        state.meta_pressed = is_down;
     }
 
     // Exclude modifier and lock keys from key repeat:
@@ -300,10 +321,7 @@ fn keyboard_key(data: ?*anyopaque, keyboard: ?*wl.wl_keyboard, serial: u32, time
         }
     }
 
-    var modifiers: u32 = 0;
-    if (state.shift_pressed) modifiers |= (1 << 0); // bit 0 = Shift
-    if (state.alt_pressed) modifiers |= (1 << 1); // bit 1 = Alt
-    if (state.ctrl_pressed) modifiers |= (1 << 2); // bit 2 = Ctrl
+    const modifiers = buildModifiers(state);
 
     if (global_keyboard_callback) |cb| {
         cb(key, key_state, modifiers);
@@ -313,18 +331,21 @@ fn keyboard_key(data: ?*anyopaque, keyboard: ?*wl.wl_keyboard, serial: u32, time
 fn keyboard_modifiers(data: ?*anyopaque, keyboard: ?*wl.wl_keyboard, serial: u32, mods_depressed: u32, mods_latched: u32, mods_locked: u32, group: u32) callconv(.c) void {
     _ = keyboard;
     _ = serial;
-    _ = mods_locked;
     _ = group;
     if (data == null) return;
     const state: *WaylandWindowState = @ptrCast(@alignCast(data.?));
     const mods = mods_depressed | mods_latched;
     // Standard XKB modifier indices:
-    // bit 0 (0x1) = Shift
-    // bit 2 (0x4) = Control
-    // bit 3 (0x8) = Mod1 (Alt)
+    // bit 0 (0x1)  = Shift
+    // bit 1 (0x2)  = Lock (Caps Lock, in mods_locked)
+    // bit 2 (0x4)  = Control
+    // bit 3 (0x8)  = Mod1 (Alt)
+    // bit 6 (0x40) = Mod4 (Super / Meta)
     state.shift_pressed = (mods & (1 << 0)) != 0;
     state.ctrl_pressed = (mods & (1 << 2)) != 0;
     state.alt_pressed = (mods & (1 << 3)) != 0;
+    state.meta_pressed = (mods & (1 << 6)) != 0;
+    state.caps_lock_active = (mods_locked & (1 << 1)) != 0;
 }
 
 fn nowMs() i64 {
@@ -381,6 +402,7 @@ fn seat_capabilities(data: ?*anyopaque, seat: ?*wl.wl_seat, capabilities: u32) c
         state.shift_pressed = false;
         state.ctrl_pressed = false;
         state.alt_pressed = false;
+        state.meta_pressed = false;
     }
 }
 
@@ -690,10 +712,7 @@ fn tickKeyRepeat(state: *WaylandWindowState) void {
     const now = nowMs();
     if (now < state.repeat_next_ms) return;
 
-    var modifiers: u32 = 0;
-    if (state.shift_pressed) modifiers |= (1 << 0);
-    if (state.alt_pressed) modifiers |= (1 << 1);
-    if (state.ctrl_pressed) modifiers |= (1 << 2);
+    const modifiers = buildModifiers(state);
 
     const interval_ms = @max(@as(i64, 1), @divTrunc(@as(i64, 1000), @as(i64, rate)));
     const next = state.repeat_next_ms + interval_ms;
@@ -708,6 +727,45 @@ fn tickKeyRepeat(state: *WaylandWindowState) void {
     cb(rkey, 1, modifiers);
 }
 
+fn flushDisplay(state: *WaylandWindowState) bool {
+    const fd = wl.wl_display_get_fd(state.display);
+    var attempts: u8 = 0;
+    while (true) {
+        const rc = wl.wl_display_flush(state.display);
+        if (rc >= 0) return true;
+        const err_no = std.c.errno(rc);
+        if (err_no == .INTR) continue;
+        if (err_no == .AGAIN) {
+            attempts += 1;
+            if (attempts > 4) return true;
+            var pfd = wl_pollfd{
+                .fd = fd,
+                .events = POLLOUT,
+                .revents = 0,
+            };
+            const prc = while (true) {
+                const r = poll(@ptrCast(&pfd), 1, 0);
+                if (r < 0 and std.c.errno(r) == .INTR) continue;
+                break r;
+            };
+            if (prc > 0 and (pfd.revents & POLLOUT) != 0) {
+                continue;
+            }
+            if (prc < 0) {
+                std.debug.print("[Z-GRAPHICS] FATAL: poll(POLLOUT) failed (rc={d})\n", .{prc});
+                state.should_close = true;
+                return false;
+            }
+            // Socket send buffer temporarily full; retry on next flush cycle.
+            return true;
+        }
+        const disp_err = wl.wl_display_get_error(state.display);
+        std.debug.print("[Z-GRAPHICS] FATAL: wl_display_flush failed (display error={d}, errno={s})\n", .{ disp_err, @tagName(err_no) });
+        state.should_close = true;
+        return false;
+    }
+}
+
 pub fn flush(state: *WaylandWindowState) void {
     // Drain queued events FIRST so any xdg_surface_ack_configure / wl_surface_commit /
     // xdg_wm_base_pong emitted by callbacks is flushed to the compositor socket before
@@ -719,25 +777,24 @@ pub fn flush(state: *WaylandWindowState) void {
         return;
     }
     tickKeyRepeat(state);
-    if (wl.wl_display_flush(state.display) < 0) {
-        const err = wl.wl_display_get_error(state.display);
-        if (err != 0) {
-            std.debug.print("[Z-GRAPHICS] FATAL: wl_display_flush failed (display error={d})\n", .{err});
-            state.should_close = true;
-            return;
-        }
-    }
+    _ = flushDisplay(state);
 }
 
 pub fn dispatchEvents(state: *WaylandWindowState) void {
-    if (wl.wl_display_flush(state.display) < 0) {
-        const err = wl.wl_display_get_error(state.display);
-        if (err != 0) {
-            std.debug.print("[Z-GRAPHICS] FATAL: wl_display_flush failed (display error={d})\n", .{err});
+    while (wl_display_prepare_read(state.display) != 0) {
+        if (wl.wl_display_dispatch_pending(state.display) < 0) {
+            const err = wl.wl_display_get_error(state.display);
+            std.debug.print("[Z-GRAPHICS] FATAL: wl_display_dispatch_pending failed (display error={d})\n", .{err});
             state.should_close = true;
             return;
         }
     }
+
+    if (!flushDisplay(state)) {
+        wl_display_cancel_read(state.display);
+        return;
+    }
+
     var pfd = wl_pollfd{
         .fd = wl.wl_display_get_fd(state.display),
         .events = POLLIN,
@@ -749,23 +806,25 @@ pub fn dispatchEvents(state: *WaylandWindowState) void {
         break rc;
     };
     if (ready > 0 and (pfd.revents & POLLIN) != 0) {
-        if (wl.wl_display_dispatch(state.display) < 0) {
+        if (wl_display_read_events(state.display) < 0) {
             const err = wl.wl_display_get_error(state.display);
-            std.debug.print("[Z-GRAPHICS] FATAL: wl_display_dispatch failed (display error={d})\n", .{err});
+            std.debug.print("[Z-GRAPHICS] FATAL: wl_display_read_events failed (display error={d})\n", .{err});
             state.should_close = true;
             return;
         }
-    } else if (ready < 0) {
-        std.debug.print("[Z-GRAPHICS] FATAL: poll(wl_display) failed (rc={d})\n", .{ready});
-        state.should_close = true;
-        return;
-    } else {
         if (wl.wl_display_dispatch_pending(state.display) < 0) {
             const err = wl.wl_display_get_error(state.display);
             std.debug.print("[Z-GRAPHICS] FATAL: wl_display_dispatch_pending failed (display error={d})\n", .{err});
             state.should_close = true;
             return;
         }
+    } else if (ready < 0) {
+        wl_display_cancel_read(state.display);
+        std.debug.print("[Z-GRAPHICS] FATAL: poll(wl_display) failed (rc={d})\n", .{ready});
+        state.should_close = true;
+        return;
+    } else {
+        wl_display_cancel_read(state.display);
     }
 
     tickKeyRepeat(state);
