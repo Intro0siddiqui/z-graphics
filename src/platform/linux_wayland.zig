@@ -709,6 +709,16 @@ fn tickKeyRepeat(state: *WaylandWindowState) void {
 }
 
 pub fn flush(state: *WaylandWindowState) void {
+    // Drain queued events FIRST so any xdg_surface_ack_configure / wl_surface_commit /
+    // xdg_wm_base_pong emitted by callbacks is flushed to the compositor socket before
+    // the caller sleeps in poll().
+    if (wl.wl_display_dispatch_pending(state.display) < 0) {
+        const err = wl.wl_display_get_error(state.display);
+        std.debug.print("[Z-GRAPHICS] FATAL: wl_display_dispatch_pending failed (display error={d})\n", .{err});
+        state.should_close = true;
+        return;
+    }
+    tickKeyRepeat(state);
     if (wl.wl_display_flush(state.display) < 0) {
         const err = wl.wl_display_get_error(state.display);
         if (err != 0) {
@@ -717,13 +727,6 @@ pub fn flush(state: *WaylandWindowState) void {
             return;
         }
     }
-    if (wl.wl_display_dispatch_pending(state.display) < 0) {
-        const err = wl.wl_display_get_error(state.display);
-        std.debug.print("[Z-GRAPHICS] FATAL: wl_display_dispatch_pending failed (display error={d})\n", .{err});
-        state.should_close = true;
-        return;
-    }
-    tickKeyRepeat(state);
 }
 
 pub fn dispatchEvents(state: *WaylandWindowState) void {

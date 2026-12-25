@@ -21,8 +21,14 @@ pub fn beginCommandBuffer(surface: *VulkanSurface) ?*VulkanCommandBuffer {
     _ = c.vkResetCommandPool(surface.device, surface.render_pool, 0);
 
     if (surface.swapchain != null) {
-        var acquire_result = c.vkAcquireNextImageKHR(surface.device, surface.swapchain, std.math.maxInt(u64), surface.image_available_semaphore, null, &surface.image_index);
+        // Bound acquire wait so occluded/inactive Wayland workspaces (e.g. River)
+        // cannot freeze the single-threaded event loop under VK_PRESENT_MODE_FIFO_KHR.
+        const acquire_timeout_ns: u64 = 50 * 1_000_000; // 50 ms
+        var acquire_result = c.vkAcquireNextImageKHR(surface.device, surface.swapchain, acquire_timeout_ns, surface.image_available_semaphore, null, &surface.image_index);
         if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] vkAcquireNextImageKHR result={} image_index={}\n", .{ acquire_result, surface.image_index });
+        if (acquire_result == c.VK_TIMEOUT or acquire_result == c.VK_NOT_READY) {
+            return null;
+        }
         if (acquire_result == 1000001003 or acquire_result == -1000001000) { // VK_SUBOPTIMAL_KHR or VK_ERROR_OUT_OF_DATE_KHR
             // On VK_SUBOPTIMAL_KHR the semaphore *was* signaled, and a binary
             // semaphore cannot be passed to vkAcquireNextImageKHR twice.
@@ -31,8 +37,11 @@ pub fn beginCommandBuffer(surface: *VulkanSurface) ?*VulkanCommandBuffer {
                 std.debug.print("[Z-GRAPHICS] beginCommandBuffer: recreateSwapchain failed\n", .{});
                 return null;
             }
-            acquire_result = c.vkAcquireNextImageKHR(surface.device, surface.swapchain, std.math.maxInt(u64), surface.image_available_semaphore, null, &surface.image_index);
+            acquire_result = c.vkAcquireNextImageKHR(surface.device, surface.swapchain, acquire_timeout_ns, surface.image_available_semaphore, null, &surface.image_index);
             if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] vkAcquireNextImageKHR retry result={} image_index={}\n", .{ acquire_result, surface.image_index });
+            if (acquire_result == c.VK_TIMEOUT or acquire_result == c.VK_NOT_READY) {
+                return null;
+            }
             if (acquire_result != c.VK_SUCCESS and acquire_result != 1000001003) {
                 std.debug.print("[Z-GRAPHICS] beginCommandBuffer: retried vkAcquireNextImageKHR failed result={d}\n", .{acquire_result});
                 return null;
