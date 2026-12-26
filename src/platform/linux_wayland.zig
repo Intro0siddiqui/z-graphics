@@ -15,10 +15,70 @@ const POLLOUT: c_short = 0x0004;
 extern "c" fn wl_display_prepare_read(display: *wl.wl_display) callconv(.c) c_int;
 extern "c" fn wl_display_read_events(display: *wl.wl_display) callconv(.c) c_int;
 extern "c" fn wl_display_cancel_read(display: *wl.wl_display) callconv(.c) void;
+extern "c" fn mmap(addr: ?*anyopaque, length: usize, prot: c_int, flags: c_int, fd: c_int, offset: i64) callconv(.c) ?*anyopaque;
+extern "c" fn munmap(addr: ?*anyopaque, length: usize) callconv(.c) c_int;
+
+const PROT_READ: c_int = 1;
+const MAP_PRIVATE: c_int = 2;
+const MAP_FAILED: usize = @bitCast(@as(isize, -1));
+const WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1: u32 = 1;
+const XKB_CONTEXT_NO_FLAGS: c_int = 0;
+const XKB_KEYMAP_FORMAT_TEXT_V1: c_int = 1;
+const XKB_KEYMAP_COMPILE_NO_FLAGS: c_int = 0;
 
 pub const PointerEventFn = *const fn (event_type: u32, x: f32, y: f32, button: u32, state: u32) callconv(.c) void;
 pub const ScrollEventFn = *const fn (x: f32, y: f32, delta_x: f64, delta_y: f64, source: u32, time_ms: u32, is_stop: u32) callconv(.c) void;
 pub const KeyboardEventFn = *const fn (key: u32, state: u32, modifiers: u32) callconv(.c) void;
+pub const TextInputEventFn = *const fn (text: [*]const u8, len: u32, user_data: ?*anyopaque) callconv(.c) void;
+pub const KeyExEventFn = *const fn (scancode: u32, keysym: u32, state: u32, modifiers: u32, user_data: ?*anyopaque) callconv(.c) void;
+
+const OutputEntry = struct {
+    name: u32 = 0,
+    output: ?*wl.wl_output = null,
+    scale: i32 = 1,
+};
+
+const XkbApi = struct {
+    lib: std.DynLib,
+    context_new: *const fn (flags: c_int) callconv(.c) ?*anyopaque,
+    context_unref: *const fn (ctx: ?*anyopaque) callconv(.c) void,
+    keymap_new_from_string: *const fn (ctx: ?*anyopaque, string: [*:0]const u8, format: c_int, flags: c_int) callconv(.c) ?*anyopaque,
+    keymap_unref: *const fn (keymap: ?*anyopaque) callconv(.c) void,
+    state_new: *const fn (keymap: ?*anyopaque) callconv(.c) ?*anyopaque,
+    state_unref: *const fn (state: ?*anyopaque) callconv(.c) void,
+    state_update_mask: *const fn (
+        state: ?*anyopaque,
+        depressed_mods: u32,
+        latched_mods: u32,
+        locked_mods: u32,
+        depressed_layout: u32,
+        latched_layout: u32,
+        locked_layout: u32,
+    ) callconv(.c) c_int,
+    state_key_get_one_sym: *const fn (state: ?*anyopaque, key: u32) callconv(.c) u32,
+    state_key_get_utf8: *const fn (state: ?*anyopaque, key: u32, buffer: [*]u8, size: usize) callconv(.c) c_int,
+
+    fn load() ?XkbApi {
+        var lib = std.DynLib.open("libxkbcommon.so.0") catch return null;
+        errdefer lib.close();
+        return XkbApi{
+            .lib = lib,
+            .context_new = lib.lookup(*const fn (c_int) callconv(.c) ?*anyopaque, "xkb_context_new") orelse return null,
+            .context_unref = lib.lookup(*const fn (?*anyopaque) callconv(.c) void, "xkb_context_unref") orelse return null,
+            .keymap_new_from_string = lib.lookup(*const fn (?*anyopaque, [*:0]const u8, c_int, c_int) callconv(.c) ?*anyopaque, "xkb_keymap_new_from_string") orelse return null,
+            .keymap_unref = lib.lookup(*const fn (?*anyopaque) callconv(.c) void, "xkb_keymap_unref") orelse return null,
+            .state_new = lib.lookup(*const fn (?*anyopaque) callconv(.c) ?*anyopaque, "xkb_state_new") orelse return null,
+            .state_unref = lib.lookup(*const fn (?*anyopaque) callconv(.c) void, "xkb_state_unref") orelse return null,
+            .state_update_mask = lib.lookup(*const fn (?*anyopaque, u32, u32, u32, u32, u32, u32) callconv(.c) c_int, "xkb_state_update_mask") orelse return null,
+            .state_key_get_one_sym = lib.lookup(*const fn (?*anyopaque, u32) callconv(.c) u32, "xkb_state_key_get_one_sym") orelse return null,
+            .state_key_get_utf8 = lib.lookup(*const fn (?*anyopaque, u32, [*]u8, usize) callconv(.c) c_int, "xkb_state_key_get_utf8") orelse return null,
+        };
+    }
+
+    fn close(self: *XkbApi) void {
+        self.lib.close();
+    }
+};
 
 /// Process-global input callbacks (single-window contract: one active window
 /// per process). Cleared automatically in `destroyWindow`.
@@ -73,6 +133,16 @@ pub const WaylandWindowState = struct {
     repeat_next_ms: i64 = 0,
     resized: bool = false,
     should_close: bool = false,
+    outputs: [8]OutputEntry = .{ .{}, .{}, .{}, .{}, .{}, .{}, .{}, .{} },
+    current_output: ?*wl.wl_output = null,
+    scale_factor: f32 = 1.0,
+    user_data: ?*anyopaque = null,
+    text_input_callback: ?TextInputEventFn = null,
+    key_ex_callback: ?KeyExEventFn = null,
+    xkb: ?XkbApi = null,
+    xkb_ctx: ?*anyopaque = null,
+    xkb_keymap: ?*anyopaque = null,
+    xkb_state: ?*anyopaque = null,
 
     pub fn getWlDisplay(self: *const WaylandWindowState) *wl.wl_display {
         return self.display;
@@ -243,14 +313,66 @@ const pointer_listener = wl.wl_pointer_listener{
     .axis_relative_direction = pointer_axis_relative_direction,
 };
 
-fn keyboard_keymap(data: ?*anyopaque, keyboard: ?*wl.wl_keyboard, format: u32, fd: i32, size: u32) callconv(.c) void {
-    _ = data;
-    _ = keyboard;
-    _ = format;
-    _ = size;
-    if (fd >= 0) {
-        _ = std.os.linux.close(fd);
+fn dispatchExtendedKeyEvents(state: *WaylandWindowState, key: u32, key_state: u32, modifiers: u32, is_press_or_repeat: bool) void {
+    const keysym: u32 = if (state.xkb) |xkb|
+        if (state.xkb_state) |xs| xkb.state_key_get_one_sym(xs, key + 8) else key
+    else
+        key;
+
+    if (state.key_ex_callback) |cb| {
+        cb(key, keysym, key_state, modifiers, state.user_data);
     }
+
+    if (is_press_or_repeat) {
+        if (state.text_input_callback) |text_cb| {
+            if (state.xkb) |xkb| {
+                if (state.xkb_state) |xs| {
+                    var utf8_buf: [64]u8 = undefined;
+                    const n = xkb.state_key_get_utf8(xs, key + 8, &utf8_buf, utf8_buf.len);
+                    if (n > 0) {
+                        const len: usize = @min(@as(usize, @intCast(n)), utf8_buf.len);
+                        if (len > 1 or (utf8_buf[0] >= 0x20 and utf8_buf[0] != 0x7f)) {
+                            text_cb(&utf8_buf, @intCast(len), state.user_data);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn keyboard_keymap(data: ?*anyopaque, keyboard: ?*wl.wl_keyboard, format: u32, fd: i32, size: u32) callconv(.c) void {
+    _ = keyboard;
+    defer if (fd >= 0) {
+        _ = std.os.linux.close(fd);
+    };
+    if (data == null or fd < 0 or size == 0) return;
+    if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1) return;
+
+    const state: *WaylandWindowState = @ptrCast(@alignCast(data.?));
+    const map_ptr = mmap(null, size, PROT_READ, MAP_PRIVATE, fd, 0) orelse return;
+    if (@intFromPtr(map_ptr) == MAP_FAILED) return;
+    defer _ = munmap(map_ptr, size);
+
+    if (state.xkb == null) {
+        state.xkb = XkbApi.load();
+    }
+    const xkb = state.xkb orelse return;
+    if (state.xkb_ctx == null) {
+        state.xkb_ctx = xkb.context_new(XKB_CONTEXT_NO_FLAGS);
+    }
+    const ctx = state.xkb_ctx orelse return;
+
+    const new_keymap = xkb.keymap_new_from_string(ctx, @ptrCast(map_ptr), XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS) orelse return;
+    const new_state = xkb.state_new(new_keymap) orelse {
+        xkb.keymap_unref(new_keymap);
+        return;
+    };
+
+    if (state.xkb_state) |old_s| xkb.state_unref(old_s);
+    if (state.xkb_keymap) |old_k| xkb.keymap_unref(old_k);
+    state.xkb_keymap = new_keymap;
+    state.xkb_state = new_state;
 }
 
 fn keyboard_enter(data: ?*anyopaque, keyboard: ?*wl.wl_keyboard, serial: u32, surface: ?*wl.wl_surface, keys: ?*wl.wl_array) callconv(.c) void {
@@ -326,14 +448,19 @@ fn keyboard_key(data: ?*anyopaque, keyboard: ?*wl.wl_keyboard, serial: u32, time
     if (global_keyboard_callback) |cb| {
         cb(key, key_state, modifiers);
     }
+    dispatchExtendedKeyEvents(state, key, key_state, modifiers, is_down);
 }
 
 fn keyboard_modifiers(data: ?*anyopaque, keyboard: ?*wl.wl_keyboard, serial: u32, mods_depressed: u32, mods_latched: u32, mods_locked: u32, group: u32) callconv(.c) void {
     _ = keyboard;
     _ = serial;
-    _ = group;
     if (data == null) return;
     const state: *WaylandWindowState = @ptrCast(@alignCast(data.?));
+    if (state.xkb) |xkb| {
+        if (state.xkb_state) |xs| {
+            _ = xkb.state_update_mask(xs, mods_depressed, mods_latched, mods_locked, 0, 0, group);
+        }
+    }
     const mods = mods_depressed | mods_latched;
     // Standard XKB modifier indices:
     // bit 0 (0x1)  = Shift
@@ -417,6 +544,130 @@ const seat_listener = wl.wl_seat_listener{
     .name = seat_name,
 };
 
+fn output_geometry(
+    data: ?*anyopaque,
+    wl_output: ?*wl.wl_output,
+    x: i32,
+    y: i32,
+    physical_width: i32,
+    physical_height: i32,
+    subpixel: i32,
+    make: [*c]const u8,
+    model: [*c]const u8,
+    transform: i32,
+) callconv(.c) void {
+    _ = data;
+    _ = wl_output;
+    _ = x;
+    _ = y;
+    _ = physical_width;
+    _ = physical_height;
+    _ = subpixel;
+    _ = make;
+    _ = model;
+    _ = transform;
+}
+
+fn output_mode(data: ?*anyopaque, wl_output: ?*wl.wl_output, flags: u32, width: i32, height: i32, refresh: i32) callconv(.c) void {
+    _ = data;
+    _ = wl_output;
+    _ = flags;
+    _ = width;
+    _ = height;
+    _ = refresh;
+}
+
+fn output_done(data: ?*anyopaque, wl_output: ?*wl.wl_output) callconv(.c) void {
+    _ = data;
+    _ = wl_output;
+}
+
+fn output_scale(data: ?*anyopaque, wl_output: ?*wl.wl_output, factor: i32) callconv(.c) void {
+    if (data == null or wl_output == null) return;
+    const state: *WaylandWindowState = @ptrCast(@alignCast(data.?));
+    const clamped = @max(factor, 1);
+    for (&state.outputs) |*entry| {
+        if (entry.output == wl_output) {
+            entry.scale = clamped;
+            if (state.current_output == wl_output or state.current_output == null) {
+                state.scale_factor = @floatFromInt(clamped);
+            }
+            break;
+        }
+    }
+}
+
+fn output_name(data: ?*anyopaque, wl_output: ?*wl.wl_output, name: [*c]const u8) callconv(.c) void {
+    _ = data;
+    _ = wl_output;
+    _ = name;
+}
+
+fn output_description(data: ?*anyopaque, wl_output: ?*wl.wl_output, description: [*c]const u8) callconv(.c) void {
+    _ = data;
+    _ = wl_output;
+    _ = description;
+}
+
+fn makeOutputListener() wl.wl_output_listener {
+    var l: wl.wl_output_listener = undefined;
+    l.geometry = output_geometry;
+    l.mode = output_mode;
+    l.done = output_done;
+    l.scale = output_scale;
+    if (@hasField(wl.wl_output_listener, "name")) l.name = output_name;
+    if (@hasField(wl.wl_output_listener, "description")) l.description = output_description;
+    return l;
+}
+
+const output_listener = makeOutputListener();
+
+fn surface_enter(data: ?*anyopaque, surface: ?*wl.wl_surface, output: ?*wl.wl_output) callconv(.c) void {
+    _ = surface;
+    if (data == null or output == null) return;
+    const state: *WaylandWindowState = @ptrCast(@alignCast(data.?));
+    state.current_output = output;
+    for (&state.outputs) |*entry| {
+        if (entry.output == output) {
+            state.scale_factor = @floatFromInt(@max(entry.scale, 1));
+            break;
+        }
+    }
+}
+
+fn surface_leave(data: ?*anyopaque, surface: ?*wl.wl_surface, output: ?*wl.wl_output) callconv(.c) void {
+    _ = surface;
+    if (data == null) return;
+    const state: *WaylandWindowState = @ptrCast(@alignCast(data.?));
+    if (state.current_output == output) {
+        state.current_output = null;
+    }
+}
+
+fn surface_preferred_buffer_scale(data: ?*anyopaque, surface: ?*wl.wl_surface, factor: i32) callconv(.c) void {
+    _ = surface;
+    if (data == null) return;
+    const state: *WaylandWindowState = @ptrCast(@alignCast(data.?));
+    state.scale_factor = @floatFromInt(@max(factor, 1));
+}
+
+fn surface_preferred_buffer_transform(data: ?*anyopaque, surface: ?*wl.wl_surface, transform: u32) callconv(.c) void {
+    _ = data;
+    _ = surface;
+    _ = transform;
+}
+
+fn makeSurfaceListener() wl.wl_surface_listener {
+    var l: wl.wl_surface_listener = undefined;
+    l.enter = surface_enter;
+    l.leave = surface_leave;
+    if (@hasField(wl.wl_surface_listener, "preferred_buffer_scale")) l.preferred_buffer_scale = surface_preferred_buffer_scale;
+    if (@hasField(wl.wl_surface_listener, "preferred_buffer_transform")) l.preferred_buffer_transform = surface_preferred_buffer_transform;
+    return l;
+}
+
+const surface_listener = makeSurfaceListener();
+
 fn registry_global(data: ?*anyopaque, reg: ?*wl.wl_registry, name: u32, interface: [*c]const u8, version: u32) callconv(.c) void {
     if (data == null or reg == null) return;
     const state: *WaylandWindowState = @ptrCast(@alignCast(data.?));
@@ -432,13 +683,35 @@ fn registry_global(data: ?*anyopaque, reg: ?*wl.wl_registry, name: u32, interfac
         if (state.seat) |seat| {
             _ = wl.wl_seat_add_listener(seat, &seat_listener, state);
         }
+    } else if (std.mem.eql(u8, iface, "wl_output")) {
+        const out_ver: u32 = @min(version, 2);
+        if (wl.wl_registry_bind(reg, name, &wl.wl_output_interface, out_ver)) |raw_out| {
+            const out: *wl.wl_output = @ptrCast(raw_out);
+            for (&state.outputs) |*entry| {
+                if (entry.output == null) {
+                    entry.* = .{ .name = name, .output = out, .scale = 1 };
+                    _ = wl.wl_output_add_listener(out, &output_listener, state);
+                    break;
+                }
+            }
+        }
     }
 }
 
 fn registry_remove(data: ?*anyopaque, reg: ?*wl.wl_registry, name: u32) callconv(.c) void {
-    _ = data;
     _ = reg;
-    _ = name;
+    if (data == null) return;
+    const state: *WaylandWindowState = @ptrCast(@alignCast(data.?));
+    for (&state.outputs) |*entry| {
+        if (entry.output != null and entry.name == name) {
+            if (state.current_output == entry.output) {
+                state.current_output = null;
+            }
+            wl.wl_output_destroy(entry.output.?);
+            entry.* = .{};
+            break;
+        }
+    }
 }
 
 const reg_listener = wl.wl_registry_listener{
@@ -563,6 +836,7 @@ pub fn createWindow(width: u32, height: u32) ?*WaylandWindowState {
         return null;
     };
     state.surface = surface;
+    _ = wl.wl_surface_add_listener(surface, &surface_listener, state);
 
     const xdg_surface = wl.xdg_wm_base_get_xdg_surface(state.wm_base, surface) orelse {
         wl.wl_surface_destroy(surface);
@@ -638,6 +912,26 @@ pub fn destroyWindow(state: *WaylandWindowState) void {
     global_pointer_callback = null;
     global_scroll_callback = null;
     global_keyboard_callback = null;
+    state.text_input_callback = null;
+    state.key_ex_callback = null;
+    state.user_data = null;
+    if (state.xkb) |*xkb| {
+        if (state.xkb_state) |xs| xkb.state_unref(xs);
+        if (state.xkb_keymap) |km| xkb.keymap_unref(km);
+        if (state.xkb_ctx) |ctx| xkb.context_unref(ctx);
+        xkb.close();
+        state.xkb_state = null;
+        state.xkb_keymap = null;
+        state.xkb_ctx = null;
+        state.xkb = null;
+    }
+    for (&state.outputs) |*entry| {
+        if (entry.output) |out| {
+            wl.wl_output_destroy(out);
+            entry.* = .{};
+        }
+    }
+    state.current_output = null;
     if (state.pointer) |p| wl.wl_pointer_release(p);
     if (state.keyboard) |k| wl.wl_keyboard_release(k);
     if (state.seat) |s| wl.wl_seat_release(s);
@@ -650,6 +944,44 @@ pub fn destroyWindow(state: *WaylandWindowState) void {
     wl.wl_registry_destroy(state.registry);
     wl.wl_display_disconnect(state.display);
     std.heap.page_allocator.destroy(state);
+}
+
+pub fn setWindowTitle(state: ?*WaylandWindowState, title: [*:0]const u8) void {
+    const s = state orelse return;
+    wl.xdg_toplevel_set_title(s.toplevel, title);
+    _ = wl.wl_display_flush(s.display);
+}
+
+pub fn getWindowScale(state: ?*const WaylandWindowState) f32 {
+    const s = state orelse return 1.0;
+    return if (s.scale_factor > 0.0) s.scale_factor else 1.0;
+}
+
+pub fn setWindowScale(state: ?*WaylandWindowState, scale: f32) void {
+    const s = state orelse return;
+    if (scale > 0.0) {
+        s.scale_factor = scale;
+    }
+}
+
+pub fn setWindowUserData(state: ?*WaylandWindowState, user_data: ?*anyopaque) void {
+    const s = state orelse return;
+    s.user_data = user_data;
+}
+
+pub fn getWindowUserData(state: ?*const WaylandWindowState) ?*anyopaque {
+    const s = state orelse return null;
+    return s.user_data;
+}
+
+pub fn setTextInputCallback(state: ?*WaylandWindowState, cb: ?TextInputEventFn) void {
+    const s = state orelse return;
+    s.text_input_callback = cb;
+}
+
+pub fn setKeyExCallback(state: ?*WaylandWindowState, cb: ?KeyExEventFn) void {
+    const s = state orelse return;
+    s.key_ex_callback = cb;
 }
 
 pub export fn ZG_Wayland_GetDisplay(state: ?*WaylandWindowState) ?*anyopaque {
@@ -721,10 +1053,13 @@ fn tickKeyRepeat(state: *WaylandWindowState) void {
     else
         @max(next, now + 1);
 
-    const cb = global_keyboard_callback orelse return;
+    if (global_keyboard_callback == null and state.key_ex_callback == null and state.text_input_callback == null) return;
     in_repeat_cb = true;
     defer in_repeat_cb = false;
-    cb(rkey, 1, modifiers);
+    if (global_keyboard_callback) |cb| {
+        cb(rkey, 1, modifiers);
+    }
+    dispatchExtendedKeyEvents(state, rkey, 1, modifiers, true);
 }
 
 fn flushDisplay(state: *WaylandWindowState) bool {

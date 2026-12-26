@@ -15,6 +15,8 @@ const framebuffer = @import("vulkan/framebuffer.zig");
 
 // c_abi
 pub const VK_STENCIL_FACE_FRONT_AND_BACK = c_abi.VK_STENCIL_FACE_FRONT_AND_BACK;
+pub const VK_INDEX_TYPE_UINT16 = c_abi.VK_INDEX_TYPE_UINT16;
+pub const VK_INDEX_TYPE_UINT32 = c_abi.VK_INDEX_TYPE_UINT32;
 pub const VertexBinding = c_abi.VertexBinding;
 pub const VertexAttribute = c_abi.VertexAttribute;
 
@@ -55,6 +57,13 @@ pub const setChildSurfacePassthroughInput = window.setChildSurfacePassthroughInp
 pub const showChildSurface = window.showChildSurface;
 pub const hideChildSurface = window.hideChildSurface;
 pub const detachChildSurface = window.detachChildSurface;
+pub const setWindowTitle = window.setWindowTitle;
+pub const getWindowScale = window.getWindowScale;
+pub const setWindowScale = window.setWindowScale;
+pub const setWindowUserData = window.setWindowUserData;
+pub const getWindowUserData = window.getWindowUserData;
+pub const setTextInputCallback = window.setTextInputCallback;
+pub const setKeyExCallback = window.setKeyExCallback;
 
 // surface
 pub const getDeviceProperty = surface.getDeviceProperty;
@@ -92,6 +101,8 @@ pub const cmdBindVertexBuffer = command.cmdBindVertexBuffer;
 pub const cmdDraw = command.cmdDraw;
 pub const cmdBindVertexBuffers = command.cmdBindVertexBuffers;
 pub const cmdDrawInstanced = command.cmdDrawInstanced;
+pub const cmdBindIndexBuffer = command.cmdBindIndexBuffer;
+pub const cmdDrawIndexed = command.cmdDrawIndexed;
 pub const cmdPushConstants = command.cmdPushConstants;
 pub const cmdCopyTexture = command.cmdCopyTexture;
 pub const beginLayer = command.beginLayer;

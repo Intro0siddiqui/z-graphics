@@ -359,6 +359,23 @@ pub fn cmdDrawInstanced(cmd: *VulkanCommandBuffer, vertex_count: u32, instance_c
     c.vkCmdDraw(cmd.cmd, vertex_count, instance_count, first_vertex, first_instance);
 }
 
+pub fn cmdBindIndexBuffer(cmd: *VulkanCommandBuffer, buffer: *VulkanBuffer, offset: u64, index_type: u32) void {
+    if (builtin.os.tag != .linux) return;
+    c.vkCmdBindIndexBuffer(cmd.cmd, buffer.buffer, offset, index_type);
+}
+
+pub fn cmdDrawIndexed(
+    cmd: *VulkanCommandBuffer,
+    index_count: u32,
+    instance_count: u32,
+    first_index: u32,
+    vertex_offset: i32,
+    first_instance: u32,
+) void {
+    if (builtin.os.tag != .linux) return;
+    c.vkCmdDrawIndexed(cmd.cmd, index_count, instance_count, first_index, vertex_offset, first_instance);
+}
+
 pub fn cmdPushConstants(
     cmd: *VulkanCommandBuffer,
     pipeline: *VulkanPipeline,

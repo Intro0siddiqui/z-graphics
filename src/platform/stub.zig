@@ -34,3 +34,44 @@ pub fn getNextRepeatTimeoutMs(window: ?*anyopaque) i32 {
     _ = window;
     return -1;
 }
+
+pub fn setWindowTitle(window: ?*anyopaque, title: [*:0]const u8) void {
+    _ = window;
+    _ = title;
+}
+
+pub fn getWindowScale(window: ?*anyopaque) f32 {
+    _ = window;
+    return 1.0;
+}
+
+pub fn setWindowScale(window: ?*anyopaque, scale: f32) void {
+    _ = window;
+    _ = scale;
+}
+
+pub fn setWindowUserData(window: ?*anyopaque, user_data: ?*anyopaque) void {
+    _ = window;
+    _ = user_data;
+}
+
+pub fn getWindowUserData(window: ?*anyopaque) ?*anyopaque {
+    _ = window;
+    return null;
+}
+
+pub fn setTextInputCallback(
+    window: ?*anyopaque,
+    cb: ?*const fn (text: [*]const u8, len: u32, user_data: ?*anyopaque) callconv(.c) void,
+) void {
+    _ = window;
+    _ = cb;
+}
+
+pub fn setKeyExCallback(
+    window: ?*anyopaque,
+    cb: ?*const fn (scancode: u32, keysym: u32, state: u32, modifiers: u32, user_data: ?*anyopaque) callconv(.c) void,
+) void {
+    _ = window;
+    _ = cb;
+}

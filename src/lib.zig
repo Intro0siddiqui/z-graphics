@@ -16,6 +16,13 @@ pub const hideChildSurface = platform.hideChildSurface;
 pub const detachChildSurface = platform.detachChildSurface;
 pub const getWindowPollFd = platform.getWindowPollFd;
 pub const getNextRepeatTimeoutMs = platform.getNextRepeatTimeoutMs;
+pub const setWindowTitle = platform.setWindowTitle;
+pub const getWindowScale = platform.getWindowScale;
+pub const setWindowScale = platform.setWindowScale;
+pub const setWindowUserData = platform.setWindowUserData;
+pub const getWindowUserData = platform.getWindowUserData;
+pub const setTextInputCallback = platform.setTextInputCallback;
+pub const setKeyExCallback = platform.setKeyExCallback;
 
 export fn _force_zgraphics_exports() void {
     _ = compositor.ZG_CompositorInitialize;
@@ -35,6 +42,13 @@ export fn _force_zgraphics_exports() void {
     _ = ZG_GetWaylandCompositor;
     _ = ZG_GetWindowPollFd;
     _ = ZG_GetNextRepeatTimeoutMs;
+    _ = ZG_SetWindowTitle;
+    _ = ZG_GetWindowScale;
+    _ = ZG_SetWindowScale;
+    _ = ZG_SetWindowUserData;
+    _ = ZG_GetWindowUserData;
+    _ = ZG_SetTextInputCallback;
+    _ = ZG_SetKeyExCallback;
     _ = ZG_GetWindowBackendKind;
     _ = ZG_GetNativeDisplayHandle;
     _ = ZG_GetNativeSurfaceHandle;
@@ -44,6 +58,8 @@ export fn _force_zgraphics_exports() void {
     _ = ZG_HideChildSurface;
     _ = ZG_DetachChildSurface;
     _ = ZG_CmdPushConstants;
+    _ = ZG_CmdBindIndexBuffer;
+    _ = ZG_CmdDrawIndexed;
 }
 
 /// The internal structure representing a graphics surface.
@@ -57,6 +73,7 @@ else
     struct { dummy: u8 };
 
 pub const ZawraGraphicsHandle = *anyopaque;
+pub const ZawraGraphicsWindow = ZawraGraphicsHandle;
 pub const ZawraGraphicsBuffer = *anyopaque;
 pub const ZawraGraphicsCommandBuffer = *anyopaque;
 pub const ZawraGraphicsPipeline = *anyopaque;
@@ -281,12 +298,24 @@ pub export fn ZG_CheckWindowResize(window: ?ZawraGraphicsHandle, out_w: *u32, ou
     if (builtin.os.tag == .linux) {
         return vulkan.checkWindowResize(@ptrCast(@alignCast(window)), out_w, out_h);
     }
+    if (builtin.os.tag == .macos) {
+        return macos_metal.checkWindowResize(window, out_w, out_h);
+    }
+    if (builtin.os.tag == .windows) {
+        return windows_d3d12.checkWindowResize(window, out_w, out_h);
+    }
     return false;
 }
 
 pub export fn ZG_ShouldClose(window: ?ZawraGraphicsHandle) bool {
     if (builtin.os.tag == .linux) {
         return vulkan.shouldClose(@ptrCast(@alignCast(window)));
+    }
+    if (builtin.os.tag == .macos) {
+        return macos_metal.shouldClose(window);
+    }
+    if (builtin.os.tag == .windows) {
+        return windows_d3d12.shouldClose(window);
     }
     return false;
 }
@@ -309,6 +338,80 @@ pub export fn ZG_GetNextRepeatTimeoutMs(window: ?ZawraGraphicsHandle) callconv(.
         return vulkan.getNextRepeatTimeoutMs(window);
     }
     return -1;
+}
+
+/// Sets the native window title (Wayland `xdg_toplevel_set_title`).
+/// No-op on null handles or backends without window title support.
+pub export fn ZG_SetWindowTitle(window: ?ZawraGraphicsWindow, title: [*:0]const u8) callconv(.c) void {
+    if (window == null) return;
+    if (builtin.os.tag == .linux and !builtin.abi.isAndroid()) {
+        vulkan.setWindowTitle(window, title);
+    } else if (builtin.os.tag == .macos) {
+        macos_metal.setWindowTitle(window, title);
+    } else if (builtin.os.tag == .windows) {
+        windows_d3d12.setWindowTitle(window, title);
+    }
+}
+
+/// Returns the current per-window DPI scale factor (`>= 1.0` default `1.0`).
+/// Updated from Wayland `wl_output.scale` / `wl_surface.enter` (and
+/// `wl_surface.preferred_buffer_scale` when supported by headers).
+pub export fn ZG_GetWindowScale(window: ?ZawraGraphicsWindow) callconv(.c) f32 {
+    if (window == null) return 1.0;
+    if (builtin.os.tag == .linux and !builtin.abi.isAndroid()) {
+        return vulkan.getWindowScale(window);
+    }
+    return 1.0;
+}
+
+/// Overrides the stored per-window DPI scale factor when `scale > 0.0`.
+pub export fn ZG_SetWindowScale(window: ?ZawraGraphicsWindow, scale: f32) callconv(.c) void {
+    if (window == null) return;
+    if (builtin.os.tag == .linux and !builtin.abi.isAndroid()) {
+        vulkan.setWindowScale(window, scale);
+    }
+}
+
+/// Associates an opaque caller-owned pointer with `window`.
+pub export fn ZG_SetWindowUserData(window: ?ZawraGraphicsWindow, user_data: ?*anyopaque) callconv(.c) void {
+    if (window == null) return;
+    if (builtin.os.tag == .linux and !builtin.abi.isAndroid()) {
+        vulkan.setWindowUserData(window, user_data);
+    }
+}
+
+/// Retrieves the opaque caller-owned pointer associated with `window`.
+pub export fn ZG_GetWindowUserData(window: ?ZawraGraphicsWindow) callconv(.c) ?*anyopaque {
+    if (window == null) return null;
+    if (builtin.os.tag == .linux and !builtin.abi.isAndroid()) {
+        return vulkan.getWindowUserData(window);
+    }
+    return null;
+}
+
+/// Registers a per-window UTF-8 text input callback (invoked on key press/repeat
+/// when `libxkbcommon.so.0` is available at runtime).
+pub export fn ZG_SetTextInputCallback(
+    window: ?ZawraGraphicsWindow,
+    cb: ?*const fn (text: [*]const u8, len: u32, user_data: ?*anyopaque) callconv(.c) void,
+) callconv(.c) void {
+    if (window == null) return;
+    if (builtin.os.tag == .linux and !builtin.abi.isAndroid()) {
+        vulkan.setTextInputCallback(window, cb);
+    }
+}
+
+/// Registers a per-window extended key callback receiving scancode, XKB keysym
+/// (falls back to raw scancode when `libxkbcommon.so.0` is unavailable), state,
+/// modifiers, and the window's `user_data`.
+pub export fn ZG_SetKeyExCallback(
+    window: ?ZawraGraphicsWindow,
+    cb: ?*const fn (scancode: u32, keysym: u32, state: u32, modifiers: u32, user_data: ?*anyopaque) callconv(.c) void,
+) callconv(.c) void {
+    if (window == null) return;
+    if (builtin.os.tag == .linux and !builtin.abi.isAndroid()) {
+        vulkan.setKeyExCallback(window, cb);
+    }
 }
 
 pub export fn ZG_GetWaylandDisplay(window: ?ZawraGraphicsHandle) ?*anyopaque {
@@ -936,6 +1039,30 @@ pub export fn ZG_CmdDrawInstanced(
     if (builtin.os.tag == .windows) windows_d3d12.cmdDraw(@ptrCast(@alignCast(cmd)), vertex_count, instance_count, first_vertex, first_instance);
 }
 
+pub export fn ZG_CmdBindIndexBuffer(
+    cmd: ZawraGraphicsCommandBuffer,
+    buffer: ZawraGraphicsBuffer,
+    offset: u64,
+    index_type: u32,
+) void {
+    if (builtin.os.tag == .linux) vulkan.cmdBindIndexBuffer(@ptrCast(@alignCast(cmd)), @ptrCast(@alignCast(buffer)), offset, index_type);
+    if (builtin.os.tag == .macos) macos_metal.cmdBindIndexBuffer(@ptrCast(@alignCast(cmd)), @ptrCast(@alignCast(buffer)), offset, index_type);
+    if (builtin.os.tag == .windows) windows_d3d12.cmdBindIndexBuffer(@ptrCast(@alignCast(cmd)), @ptrCast(@alignCast(buffer)), offset, index_type);
+}
+
+pub export fn ZG_CmdDrawIndexed(
+    cmd: ZawraGraphicsCommandBuffer,
+    index_count: u32,
+    instance_count: u32,
+    first_index: u32,
+    vertex_offset: i32,
+    first_instance: u32,
+) void {
+    if (builtin.os.tag == .linux) vulkan.cmdDrawIndexed(@ptrCast(@alignCast(cmd)), index_count, instance_count, first_index, vertex_offset, first_instance);
+    if (builtin.os.tag == .macos) macos_metal.cmdDrawIndexed(@ptrCast(@alignCast(cmd)), index_count, instance_count, first_index, vertex_offset, first_instance);
+    if (builtin.os.tag == .windows) windows_d3d12.cmdDrawIndexed(@ptrCast(@alignCast(cmd)), index_count, instance_count, first_index, vertex_offset, first_instance);
+}
+
 pub export fn ZG_CmdPushConstants(
     cmd: ZawraGraphicsCommandBuffer,
     pipeline: ZawraGraphicsPipeline,
@@ -945,6 +1072,22 @@ pub export fn ZG_CmdPushConstants(
     data: ?*const anyopaque,
 ) void {
     if (builtin.os.tag == .linux) vulkan.cmdPushConstants(
+        @ptrCast(@alignCast(cmd)),
+        @ptrCast(@alignCast(pipeline)),
+        stage_flags,
+        offset,
+        size,
+        data,
+    );
+    if (builtin.os.tag == .macos) macos_metal.cmdPushConstants(
+        @ptrCast(@alignCast(cmd)),
+        @ptrCast(@alignCast(pipeline)),
+        stage_flags,
+        offset,
+        size,
+        data,
+    );
+    if (builtin.os.tag == .windows) windows_d3d12.cmdPushConstants(
         @ptrCast(@alignCast(cmd)),
         @ptrCast(@alignCast(pipeline)),
         stage_flags,
@@ -976,6 +1119,30 @@ pub export fn ZG_CreatePipelineWithLayoutDesc(
             @ptrCast(@alignCast(frag.?)),
             binding_slice,
             attr_slice,
+            desc,
+        ));
+    }
+    if (builtin.os.tag == .macos) {
+        return @ptrCast(macos_metal.createPipelineFromShadersWithLayout(
+            @ptrCast(@alignCast(handle.?)),
+            @ptrCast(@alignCast(vert.?)),
+            @ptrCast(@alignCast(frag.?)),
+            if (bindings) |b| @ptrCast(b) else null,
+            binding_count,
+            if (attributes) |a| @ptrCast(a) else null,
+            attribute_count,
+            desc,
+        ));
+    }
+    if (builtin.os.tag == .windows) {
+        return @ptrCast(windows_d3d12.createPipelineFromShadersWithLayout(
+            @ptrCast(@alignCast(handle.?)),
+            @ptrCast(@alignCast(vert.?)),
+            @ptrCast(@alignCast(frag.?)),
+            if (bindings) |b| @ptrCast(b) else null,
+            binding_count,
+            if (attributes) |a| @ptrCast(a) else null,
+            attribute_count,
             desc,
         ));
     }

@@ -131,3 +131,47 @@ pub fn hideChildSurface(subsurface: ?*anyopaque, parent_surface: ?*anyopaque) vo
 pub fn detachChildSurface(child_surface: ?*anyopaque) void {
     wayland.detachChildSurface(child_surface);
 }
+
+pub fn setWindowTitle(window: ?*anyopaque, title: [*:0]const u8) void {
+    if (window) |w| {
+        wayland.setWindowTitle(@ptrCast(@alignCast(w)), title);
+    }
+}
+
+pub fn getWindowScale(window: ?*anyopaque) f32 {
+    if (window) |w| {
+        return wayland.getWindowScale(@ptrCast(@alignCast(w)));
+    }
+    return 1.0;
+}
+
+pub fn setWindowScale(window: ?*anyopaque, scale: f32) void {
+    if (window) |w| {
+        wayland.setWindowScale(@ptrCast(@alignCast(w)), scale);
+    }
+}
+
+pub fn setWindowUserData(window: ?*anyopaque, user_data: ?*anyopaque) void {
+    if (window) |w| {
+        wayland.setWindowUserData(@ptrCast(@alignCast(w)), user_data);
+    }
+}
+
+pub fn getWindowUserData(window: ?*anyopaque) ?*anyopaque {
+    if (window) |w| {
+        return wayland.getWindowUserData(@ptrCast(@alignCast(w)));
+    }
+    return null;
+}
+
+pub fn setTextInputCallback(window: ?*anyopaque, cb: ?wayland.TextInputEventFn) void {
+    if (window) |w| {
+        wayland.setTextInputCallback(@ptrCast(@alignCast(w)), cb);
+    }
+}
+
+pub fn setKeyExCallback(window: ?*anyopaque, cb: ?wayland.KeyExEventFn) void {
+    if (window) |w| {
+        wayland.setKeyExCallback(@ptrCast(@alignCast(w)), cb);
+    }
+}

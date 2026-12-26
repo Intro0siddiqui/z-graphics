@@ -271,6 +271,29 @@ pub fn destroyWindow(window: ?*anyopaque) void {
     }
 }
 
+pub fn checkWindowResize(window: ?*anyopaque, out_w: *u32, out_h: *u32) bool {
+    _ = window;
+    _ = out_w;
+    _ = out_h;
+    if (builtin.os.tag != .macos) return false;
+    return false;
+}
+
+pub fn shouldClose(window: ?*anyopaque) bool {
+    _ = window;
+    if (builtin.os.tag != .macos) return false;
+    return false;
+}
+
+pub fn setWindowTitle(window: ?*anyopaque, title: [*:0]const u8) void {
+    if (builtin.os.tag != .macos) return;
+    if (!initDynamicLibraries()) return;
+    const win = window orelse return;
+    const NSString = getClass("NSString") orelse return;
+    const ns_title = msgSendStr(NSString, sel("stringWithUTF8String:"), title) orelse return;
+    _ = msgSend1Ptr(win, sel("setTitle:"), ns_title);
+}
+
 pub fn dispatchEvents(window: ?*anyopaque) void {
     _ = window;
     if (builtin.os.tag != .macos) return;
@@ -615,7 +638,13 @@ pub fn destroyBuffer(surface: *MetalSurface, buffer: *MetalBuffer) void {
     std.heap.page_allocator.destroy(buffer);
 }
 
-pub const MetalCommandBuffer = struct { cmd_buffer: ?*anyopaque, render_encoder: ?*anyopaque };
+pub const MetalCommandBuffer = struct {
+    cmd_buffer: ?*anyopaque,
+    render_encoder: ?*anyopaque,
+    index_buffer: ?*anyopaque = null,
+    index_buffer_offset: usize = 0,
+    index_type: u32 = 1,
+};
 
 pub fn beginCommandBuffer(surface: *MetalSurface) ?*MetalCommandBuffer {
     if (builtin.os.tag != .macos) return null;
@@ -798,6 +827,88 @@ pub fn cmdDraw(cmd: *MetalCommandBuffer, vertex_count: u32, instance_count: u32,
             const Fn_drawPrimitivesBase = *const fn (self: ?*anyopaque, op: ?*anyopaque, prim: usize, start: usize, count: usize, instances: usize, base: usize) callconv(.c) void;
             const fn_call: Fn_drawPrimitivesBase = @ptrCast(@alignCast(p_msgSend));
             fn_call(enc, drawPrimitivesBase_sel, primitive_type, @as(usize, first_vertex), @as(usize, vertex_count), @as(usize, instance_count), @as(usize, first_instance));
+        }
+    }
+}
+
+pub fn cmdBindIndexBuffer(cmd: *MetalCommandBuffer, buffer: *MetalBuffer, offset: u64, index_type: u32) void {
+    if (builtin.os.tag != .macos) return;
+    cmd.index_buffer = buffer.buffer;
+    cmd.index_buffer_offset = @intCast(offset);
+    cmd.index_type = index_type;
+}
+
+pub fn cmdDrawIndexed(
+    cmd: *MetalCommandBuffer,
+    index_count: u32,
+    instance_count: u32,
+    first_index: u32,
+    vertex_offset: i32,
+    first_instance: u32,
+) void {
+    if (builtin.os.tag != .macos) return;
+    const enc = cmd.render_encoder orelse return;
+    const index_buf = cmd.index_buffer orelse return;
+    const p_msgSend = p_objc_msgSend orelse return;
+    const drawIndexed_sel = sel("drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:instanceCount:baseVertex:baseInstance:") orelse return;
+    // MTLPrimitiveTypeTriangle = 3
+    const primitive_type: usize = 3;
+    // MTLIndexTypeUInt16 = 0, MTLIndexTypeUInt32 = 1 (matches VK_INDEX_TYPE_*)
+    const mtl_index_type: usize = if (cmd.index_type == 0) 0 else 1;
+    const index_stride: usize = if (cmd.index_type == 0) 2 else 4;
+    const byte_offset: usize = cmd.index_buffer_offset + @as(usize, first_index) * index_stride;
+    const Fn_drawIndexed = *const fn (
+        self: ?*anyopaque,
+        op: ?*anyopaque,
+        prim: usize,
+        indexCount: usize,
+        indexType: usize,
+        indexBuffer: ?*anyopaque,
+        indexBufferOffset: usize,
+        instanceCount: usize,
+        baseVertex: isize,
+        baseInstance: usize,
+    ) callconv(.c) void;
+    const fn_call: Fn_drawIndexed = @ptrCast(@alignCast(p_msgSend));
+    fn_call(
+        enc,
+        drawIndexed_sel,
+        primitive_type,
+        @as(usize, index_count),
+        mtl_index_type,
+        index_buf,
+        byte_offset,
+        @as(usize, instance_count),
+        @as(isize, vertex_offset),
+        @as(usize, first_instance),
+    );
+}
+
+pub fn cmdPushConstants(
+    cmd: *MetalCommandBuffer,
+    pipeline: *MetalPipeline,
+    stage_flags: u32,
+    offset: u32,
+    size: u32,
+    data: ?*const anyopaque,
+) void {
+    _ = pipeline;
+    _ = offset;
+    if (builtin.os.tag != .macos) return;
+    if (data == null or size == 0) return;
+    const enc = cmd.render_encoder orelse return;
+    const p_msgSend = p_objc_msgSend orelse return;
+    const Fn_setBytes = *const fn (self: ?*anyopaque, op: ?*anyopaque, bytes: ?*const anyopaque, length: usize, index: usize) callconv(.c) void;
+    const fn_call: Fn_setBytes = @ptrCast(@alignCast(p_msgSend));
+    // Match VK_SHADER_STAGE_VERTEX_BIT (1) and VK_SHADER_STAGE_FRAGMENT_BIT (16)
+    if ((stage_flags & 1) != 0) {
+        if (sel("setVertexBytes:length:atIndex:")) |s| {
+            fn_call(enc, s, data, @as(usize, size), 1);
+        }
+    }
+    if ((stage_flags & 16) != 0) {
+        if (sel("setFragmentBytes:length:atIndex:")) |s| {
+            fn_call(enc, s, data, @as(usize, size), 1);
         }
     }
 }
@@ -1098,6 +1209,25 @@ pub fn createPipelineFromShadersPublic(surface: *MetalSurface, vert: *MetalShade
     _ = vert;
     _ = frag;
     return null;
+}
+
+pub fn createPipelineFromShadersWithLayout(
+    surface: *MetalSurface,
+    vert: *MetalShaderModule,
+    frag: *MetalShaderModule,
+    bindings: ?*const anyopaque,
+    binding_count: u32,
+    attributes: ?*const anyopaque,
+    attribute_count: u32,
+    desc: ?*const zgraphics.PipelineDesc,
+) ?*MetalPipeline {
+    if (builtin.os.tag != .macos) return null;
+    _ = bindings;
+    _ = binding_count;
+    _ = attributes;
+    _ = attribute_count;
+    if (desc) |d| return createPipeline(surface, d);
+    return createPipelineFromShadersPublic(surface, vert, frag);
 }
 
 pub fn createUniformBuffer(surface: *MetalSurface, size: usize) ?*MetalBuffer {

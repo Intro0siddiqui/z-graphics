@@ -207,6 +207,26 @@ const IID_IDXGIFactory4 = GUID{
 
 extern "dxgi" fn CreateDXGIFactory2(Flags: u32, riid: *const GUID, ppFactory: ?*?*anyopaque) callconv(.c) HRESULT;
 
+pub fn checkWindowResize(window: ?*anyopaque, out_w: *u32, out_h: *u32) bool {
+    _ = window;
+    _ = out_w;
+    _ = out_h;
+    if (builtin.os.tag != .windows) return false;
+    return false;
+}
+
+pub fn shouldClose(window: ?*anyopaque) bool {
+    _ = window;
+    if (builtin.os.tag != .windows) return false;
+    return false;
+}
+
+pub fn setWindowTitle(window: ?*anyopaque, title: [*:0]const u8) void {
+    _ = window;
+    _ = title;
+    if (builtin.os.tag != .windows) return;
+}
+
 pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*D3D12Surface {
     if (builtin.os.tag != .windows) return null;
 
@@ -660,6 +680,48 @@ pub fn cmdDraw(cmd: *D3D12CommandBuffer, vertex_count: u32, instance_count: u32,
     _ = first_instance;
 }
 
+pub fn cmdBindIndexBuffer(cmd: *D3D12CommandBuffer, buffer: *D3D12Buffer, offset: u64, index_type: u32) void {
+    if (builtin.os.tag != .windows) return;
+    _ = cmd;
+    _ = buffer;
+    _ = offset;
+    _ = index_type;
+}
+
+pub fn cmdDrawIndexed(
+    cmd: *D3D12CommandBuffer,
+    index_count: u32,
+    instance_count: u32,
+    first_index: u32,
+    vertex_offset: i32,
+    first_instance: u32,
+) void {
+    if (builtin.os.tag != .windows) return;
+    _ = cmd;
+    _ = index_count;
+    _ = instance_count;
+    _ = first_index;
+    _ = vertex_offset;
+    _ = first_instance;
+}
+
+pub fn cmdPushConstants(
+    cmd: *D3D12CommandBuffer,
+    pipeline: *D3D12Pipeline,
+    stage_flags: u32,
+    offset: u32,
+    size: u32,
+    data: ?*const anyopaque,
+) void {
+    if (builtin.os.tag != .windows) return;
+    _ = cmd;
+    _ = pipeline;
+    _ = stage_flags;
+    _ = offset;
+    _ = size;
+    _ = data;
+}
+
 pub fn uploadBuffer(buffer: *D3D12Buffer, data: ?*const anyopaque, dataLen: usize) bool {
     if (builtin.os.tag != .windows) return false;
     if (data == null or dataLen == 0) return false;
@@ -792,6 +854,25 @@ pub fn createPipelineFromShadersPublic(surface: *D3D12Surface, vert: *D3D12Shade
         .pixel_shader_len = frag.len,
     };
     return createPipeline(surface, &desc);
+}
+
+pub fn createPipelineFromShadersWithLayout(
+    surface: *D3D12Surface,
+    vert: *D3D12ShaderModule,
+    frag: *D3D12ShaderModule,
+    bindings: ?*const anyopaque,
+    binding_count: u32,
+    attributes: ?*const anyopaque,
+    attribute_count: u32,
+    desc: ?*const zgraphics.PipelineDesc,
+) ?*D3D12Pipeline {
+    if (builtin.os.tag != .windows) return null;
+    _ = bindings;
+    _ = binding_count;
+    _ = attributes;
+    _ = attribute_count;
+    if (desc) |d| return createPipeline(surface, d);
+    return createPipelineFromShadersPublic(surface, vert, frag);
 }
 
 pub fn createUniformBuffer(surface: *D3D12Surface, size: usize) ?*D3D12Buffer {

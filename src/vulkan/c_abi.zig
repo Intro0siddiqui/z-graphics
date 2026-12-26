@@ -802,6 +802,8 @@ pub const c = struct {
     pub extern "vulkan" fn vkDestroyBuffer(device: VkDevice, buffer: VkBuffer, pAllocator: ?*const anyopaque) callconv(.c) void;
     pub extern "vulkan" fn vkCmdBindVertexBuffers(commandBuffer: VkCommandBuffer, firstBinding: u32, bindingCount: u32, pBuffers: [*]const VkBuffer, pOffsets: [*]const u64) callconv(.c) void;
     pub extern "vulkan" fn vkCmdDraw(commandBuffer: VkCommandBuffer, vertexCount: u32, instanceCount: u32, firstVertex: u32, firstInstance: u32) callconv(.c) void;
+    pub extern "vulkan" fn vkCmdBindIndexBuffer(commandBuffer: VkCommandBuffer, buffer: VkBuffer, offset: u64, indexType: u32) callconv(.c) void;
+    pub extern "vulkan" fn vkCmdDrawIndexed(commandBuffer: VkCommandBuffer, indexCount: u32, instanceCount: u32, firstIndex: u32, vertexOffset: i32, firstInstance: u32) callconv(.c) void;
     pub extern "vulkan" fn vkCmdSetViewport(commandBuffer: VkCommandBuffer, firstViewport: u32, viewportCount: u32, pViewports: [*]const VkViewport) callconv(.c) void;
     pub extern "vulkan" fn vkCmdSetScissor(commandBuffer: VkCommandBuffer, firstScissor: u32, scissorCount: u32, pScissors: [*]const VkRect2D) callconv(.c) void;
     pub extern "vulkan" fn vkCmdCopyBuffer(commandBuffer: VkCommandBuffer, srcBuffer: VkBuffer, dstBuffer: VkBuffer, regionCount: u32, pRegions: [*]const VkBufferCopy) callconv(.c) void;
@@ -864,6 +866,8 @@ pub const c = struct {
 
     pub const VK_SHADER_STAGE_VERTEX_BIT = 1;
     pub const VK_SHADER_STAGE_FRAGMENT_BIT = 16;
+    pub const VK_INDEX_TYPE_UINT16: u32 = 0;
+    pub const VK_INDEX_TYPE_UINT32: u32 = 1;
     pub const VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST = 3;
     pub const VK_POLYGON_MODE_FILL = 0;
     pub const VK_CULL_MODE_NONE = 0;

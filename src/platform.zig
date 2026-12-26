@@ -38,6 +38,40 @@ pub fn getNextRepeatTimeoutMs(window: ?*anyopaque) i32 {
     return backend.getNextRepeatTimeoutMs(window);
 }
 
+pub fn setWindowTitle(window: ?*anyopaque, title: [*:0]const u8) void {
+    backend.setWindowTitle(window, title);
+}
+
+pub fn getWindowScale(window: ?*anyopaque) f32 {
+    return backend.getWindowScale(window);
+}
+
+pub fn setWindowScale(window: ?*anyopaque, scale: f32) void {
+    backend.setWindowScale(window, scale);
+}
+
+pub fn setWindowUserData(window: ?*anyopaque, user_data: ?*anyopaque) void {
+    backend.setWindowUserData(window, user_data);
+}
+
+pub fn getWindowUserData(window: ?*anyopaque) ?*anyopaque {
+    return backend.getWindowUserData(window);
+}
+
+pub fn setTextInputCallback(
+    window: ?*anyopaque,
+    cb: ?*const fn (text: [*]const u8, len: u32, user_data: ?*anyopaque) callconv(.c) void,
+) void {
+    backend.setTextInputCallback(window, cb);
+}
+
+pub fn setKeyExCallback(
+    window: ?*anyopaque,
+    cb: ?*const fn (scancode: u32, keysym: u32, state: u32, modifiers: u32, user_data: ?*anyopaque) callconv(.c) void,
+) void {
+    backend.setKeyExCallback(window, cb);
+}
+
 test "child-surface helpers handle null pointers safely" {
     setChildSurfaceDesync(null);
     setChildSurfacePassthroughInput(null, null);

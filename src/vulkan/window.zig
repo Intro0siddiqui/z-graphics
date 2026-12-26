@@ -96,3 +96,44 @@ pub fn detachChildSurface(child_surface: ?*anyopaque) void {
     if (!is_desktop_linux) return;
     platform.detachChildSurface(child_surface);
 }
+
+pub fn setWindowTitle(window: ?*anyopaque, title: [*:0]const u8) void {
+    if (!is_desktop_linux) return;
+    platform.setWindowTitle(window, title);
+}
+
+pub fn getWindowScale(window: ?*anyopaque) f32 {
+    if (!is_desktop_linux) return 1.0;
+    return platform.getWindowScale(window);
+}
+
+pub fn setWindowScale(window: ?*anyopaque, scale: f32) void {
+    if (!is_desktop_linux) return;
+    platform.setWindowScale(window, scale);
+}
+
+pub fn setWindowUserData(window: ?*anyopaque, user_data: ?*anyopaque) void {
+    if (!is_desktop_linux) return;
+    platform.setWindowUserData(window, user_data);
+}
+
+pub fn getWindowUserData(window: ?*anyopaque) ?*anyopaque {
+    if (!is_desktop_linux) return null;
+    return platform.getWindowUserData(window);
+}
+
+pub fn setTextInputCallback(
+    window: ?*anyopaque,
+    cb: ?*const fn (text: [*]const u8, len: u32, user_data: ?*anyopaque) callconv(.c) void,
+) void {
+    if (!is_desktop_linux) return;
+    platform.setTextInputCallback(window, cb);
+}
+
+pub fn setKeyExCallback(
+    window: ?*anyopaque,
+    cb: ?*const fn (scancode: u32, keysym: u32, state: u32, modifiers: u32, user_data: ?*anyopaque) callconv(.c) void,
+) void {
+    if (!is_desktop_linux) return;
+    platform.setKeyExCallback(window, cb);
+}
