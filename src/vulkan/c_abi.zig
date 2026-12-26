@@ -1195,6 +1195,7 @@ pub const c = struct {
     pub const VK_SAMPLER_YCBCR_RANGE_ITU_NARROW = 2;
     pub const VK_COMPONENT_SWIZZLE_IDENTITY = 0;
     pub const VK_COMPONENT_SWIZZLE_ONE = 2;
+    pub const VK_COMPONENT_SWIZZLE_R = 3;
     pub const VK_CHROMA_LOCATION_COSITED_EVEN = 0;
 
     pub const VkFramebuffer = ?*anyopaque;

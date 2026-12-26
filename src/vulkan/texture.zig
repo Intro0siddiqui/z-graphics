@@ -463,11 +463,26 @@ pub fn createTexture(surface: *VulkanSurface, desc: *const zgraphics.ZawraGraphi
         return null;
     }
 
+    // Swizzle R8_UNORM to (r, r, r, r) so shaders sampling either .r or .a
+    // (including ui_sdf.frag's max(texSample.r, texSample.a)) read coverage
+    // instead of Vulkan's default (r, 0, 0, 1) alpha = 1.0.
+    const components = if (vk_format == c.VK_FORMAT_R8_UNORM) .{
+        .r = @as(u32, c.VK_COMPONENT_SWIZZLE_R),
+        .g = @as(u32, c.VK_COMPONENT_SWIZZLE_R),
+        .b = @as(u32, c.VK_COMPONENT_SWIZZLE_R),
+        .a = @as(u32, c.VK_COMPONENT_SWIZZLE_R),
+    } else .{
+        .r = @as(u32, c.VK_COMPONENT_SWIZZLE_IDENTITY),
+        .g = @as(u32, c.VK_COMPONENT_SWIZZLE_IDENTITY),
+        .b = @as(u32, c.VK_COMPONENT_SWIZZLE_IDENTITY),
+        .a = @as(u32, c.VK_COMPONENT_SWIZZLE_IDENTITY),
+    };
     const view_info = std.mem.zeroInit(c.VkImageViewCreateInfo, .{
         .sType = c.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
         .image = image,
         .viewType = c.VK_IMAGE_VIEW_TYPE_2D,
         .format = vk_format,
+        .components = components,
         .subresourceRange = .{ .aspectMask = c.VK_IMAGE_ASPECT_COLOR_BIT, .baseMipLevel = 0, .levelCount = 1, .baseArrayLayer = 0, .layerCount = 1 },
     });
 
