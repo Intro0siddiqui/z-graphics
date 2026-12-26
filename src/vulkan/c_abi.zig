@@ -37,6 +37,7 @@ pub const c = struct {
     pub extern "vulkan" fn vkDestroySemaphore(device: VkDevice, semaphore: VkSemaphore, pAllocator: ?*const anyopaque) callconv(.c) void;
 
     pub const VK_SUCCESS = 0;
+    pub const VK_TIMEOUT: i32 = 2;
     pub const VK_TRUE = 1;
     pub const VK_STRUCTURE_TYPE_APPLICATION_INFO = 0;
     pub const VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO = 1;

@@ -467,7 +467,7 @@ pub fn createTexture(surface: *VulkanSurface, desc: *const zgraphics.ZawraGraphi
     // Swizzle R8_UNORM to (r, r, r, r) so shaders sampling either .r or .a
     // (including ui_sdf.frag's max(texSample.r, texSample.a)) read coverage
     // instead of Vulkan's default (r, 0, 0, 1) alpha = 1.0.
-    const components = if (vk_format == c.VK_FORMAT_R8_UNORM) .{
+    const components: c.VkComponentMapping = if (vk_format == c.VK_FORMAT_R8_UNORM) .{
         .r = @as(u32, c.VK_COMPONENT_SWIZZLE_R),
         .g = @as(u32, c.VK_COMPONENT_SWIZZLE_R),
         .b = @as(u32, c.VK_COMPONENT_SWIZZLE_R),

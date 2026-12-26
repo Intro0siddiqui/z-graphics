@@ -551,7 +551,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
                 .imageSharingMode = c.VK_SHARING_MODE_EXCLUSIVE,
                 .preTransform = choosePreTransform(surface_caps),
                 .compositeAlpha = composite_alpha,
-                .presentMode = c.VK_PRESENT_MODE_FIFO_KHR,
+                .presentMode = c.VK_PRESENT_MODE_MAILBOX_KHR,
                 .clipped = 1,
                 .oldSwapchain = null,
             });
