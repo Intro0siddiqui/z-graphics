@@ -8,6 +8,7 @@ const waitFenceIfPending = mod_types.waitFenceIfPending;
 const submitAndWait = mod_types.submitAndWait;
 const VulkanSurface = mod_types.VulkanSurface;
 const VulkanTexture = mod_types.VulkanTexture;
+const is_android = mod_types.is_android;
 
 fn bytesPerPixel(vk_format: c.VkFormat) u32 {
     return if (vk_format == c.VK_FORMAT_R8_UNORM) 1 else 4;
@@ -558,6 +559,7 @@ pub fn findImportedMemoryType(surface: *VulkanSurface, fd_props: c.VkMemoryFdPro
 }
 
 pub fn queryFdMemoryTypes(surface: *VulkanSurface, fd: i32, handle_type: u32) ?c.VkMemoryFdPropertiesKHR {
+    if (is_android) return null;
     const pfn = @as(?c.PFN_vkGetMemoryFdPropertiesKHR, @ptrCast(@alignCast(c.vkGetDeviceProcAddr(surface.device, "vkGetMemoryFdPropertiesKHR")))) orelse return null;
     var props = std.mem.zeroInit(c.VkMemoryFdPropertiesKHR, .{});
     if (pfn(surface.device, handle_type, fd, &props) != c.VK_SUCCESS) return null;
@@ -667,7 +669,7 @@ pub fn finishImportedTexture(
 /// `fd` stays owned by the caller on both success and failure (duplicated
 /// internally before `vkAllocateMemory`).
 pub fn importTextureFD(surface: *VulkanSurface, fd: i32, desc: *const zgraphics.ZawraGraphicsTextureDesc) ?*VulkanTexture {
-    if (builtin.os.tag != .linux) return null;
+    if (builtin.os.tag != .linux or is_android) return null;
     if (fd < 0) {
         if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] importTextureFD: invalid fd={d}\n", .{fd});
         return null;
@@ -769,7 +771,7 @@ pub fn importTextureDMABuf(
     surface: *VulkanSurface,
     info: *const zgraphics.ZawraGraphicsDMABufInfo,
 ) ?*VulkanTexture {
-    if (builtin.os.tag != .linux) return null;
+    if (builtin.os.tag != .linux or is_android) return null;
     if (info.fd < 0 or !surface.external_memory_enabled) {
         if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] importTextureDMABuf: invalid fd={d} or external memory disabled\n", .{info.fd});
         if (info.fd >= 0) _ = std.c.close(info.fd);

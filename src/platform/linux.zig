@@ -175,3 +175,16 @@ pub fn setKeyExCallback(window: ?*anyopaque, cb: ?wayland.KeyExEventFn) void {
         wayland.setKeyExCallback(@ptrCast(@alignCast(w)), cb);
     }
 }
+
+pub fn setImeVisibilityCallback(
+    window: ?*anyopaque,
+    cb: ?*const fn (visible: bool, user_data: ?*anyopaque) callconv(.c) void,
+) void {
+    _ = window;
+    _ = cb;
+}
+
+pub fn requestImeVisibility(window: ?*anyopaque, visible: bool) void {
+    _ = window;
+    _ = visible;
+}

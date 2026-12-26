@@ -223,6 +223,7 @@ pub fn createOffscreenImage(
         std.debug.print("[Z-GRAPHICS] createOffscreenImage: refusing zero extent {}x{}\n", .{ width, height });
         return null;
     }
+    const use_external = !is_android and external_memory_enabled;
     const drm_modifiers = [_]u64{c.DRM_FORMAT_MOD_LINEAR};
     var modifier_list_info = std.mem.zeroInit(c.VkImageDrmFormatModifierListCreateInfoEXT, .{
         .sType = c.VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_LIST_CREATE_INFO_EXT,
@@ -238,7 +239,7 @@ pub fn createOffscreenImage(
     });
 
     var tiling: u32 = c.VK_IMAGE_TILING_OPTIMAL;
-    if (external_memory_enabled and dmabuf_enabled) {
+    if (use_external and dmabuf_enabled) {
         if (drm_modifier_enabled.*) {
             external_image_info.pNext = &modifier_list_info;
             tiling = c.VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT;
@@ -249,7 +250,7 @@ pub fn createOffscreenImage(
 
     // Verify exportability up front instead of inferring it from vkCreateImage.
     var dedicated_only = false;
-    if (external_memory_enabled) {
+    if (use_external) {
         const probe_modifier: ?u64 = if (drm_modifier_enabled.*) c.DRM_FORMAT_MOD_LINEAR else null;
         if (probeExternalImageExport(instance, physical_device, export_handle_type, tiling, probe_modifier)) |features| {
             if (features & c.VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT == 0) {
@@ -262,7 +263,7 @@ pub fn createOffscreenImage(
 
     var image_info = std.mem.zeroInit(c.VkImageCreateInfo, .{
         .sType = c.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-        .pNext = if (external_memory_enabled) &external_image_info else null,
+        .pNext = if (use_external) &external_image_info else null,
         .imageType = c.VK_IMAGE_TYPE_2D,
         .extent = .{ .width = width, .height = height, .depth = 1 },
         .mipLevels = 1,
@@ -277,7 +278,7 @@ pub fn createOffscreenImage(
 
     var result = OffscreenImage{};
     var image_create_res = c.vkCreateImage(device, &image_info, null, &result.image);
-    if (image_create_res != c.VK_SUCCESS and external_memory_enabled and drm_modifier_enabled.*) {
+    if (image_create_res != c.VK_SUCCESS and use_external and drm_modifier_enabled.*) {
         // Fallback: DRM modifier tiling failed, try VK_IMAGE_TILING_LINEAR.
         external_image_info.pNext = null;
         image_info.tiling = c.VK_IMAGE_TILING_LINEAR;
@@ -304,13 +305,13 @@ pub fn createOffscreenImage(
         .sType = c.VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,
         .image = result.image,
     });
-    if (external_memory_enabled and dedicated_only) {
+    if (use_external and dedicated_only) {
         export_alloc_info.pNext = &dedicated_alloc_info;
     }
 
     const alloc_info = std.mem.zeroInit(c.VkMemoryAllocateInfo, .{
         .sType = c.VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-        .pNext = if (external_memory_enabled) &export_alloc_info else null,
+        .pNext = if (use_external) &export_alloc_info else null,
         .allocationSize = mem_requirements.size,
         .memoryTypeIndex = mem_type_index,
     });

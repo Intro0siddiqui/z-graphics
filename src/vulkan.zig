@@ -64,11 +64,21 @@ pub const setWindowUserData = window.setWindowUserData;
 pub const getWindowUserData = window.getWindowUserData;
 pub const setTextInputCallback = window.setTextInputCallback;
 pub const setKeyExCallback = window.setKeyExCallback;
+pub const setImeVisibilityCallback = window.setImeVisibilityCallback;
+pub const requestImeVisibility = window.requestImeVisibility;
+pub const androidWrapNativeWindow = window.androidWrapNativeWindow;
+pub const androidGetNativeWindow = window.androidGetNativeWindow;
+pub const androidDestroyWindow = window.androidDestroyWindow;
+pub const androidDispatchTouch = window.androidDispatchTouch;
+pub const androidDispatchText = window.androidDispatchText;
+pub const androidDispatchKey = window.androidDispatchKey;
 
 // surface
 pub const getDeviceProperty = surface.getDeviceProperty;
 pub const createSurface = surface.createSurface;
 pub const destroySurface = surface.destroySurface;
+pub const detachNativeWindow = surface.detachNativeWindow;
+pub const replaceNativeWindow = surface.replaceNativeWindow;
 pub const swapBuffers = surface.swapBuffers;
 pub const present = surface.present;
 pub const recreateSwapchain = surface.recreateSwapchain;

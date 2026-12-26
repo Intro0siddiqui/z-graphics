@@ -23,6 +23,8 @@ pub const setWindowUserData = platform.setWindowUserData;
 pub const getWindowUserData = platform.getWindowUserData;
 pub const setTextInputCallback = platform.setTextInputCallback;
 pub const setKeyExCallback = platform.setKeyExCallback;
+pub const setImeVisibilityCallback = platform.setImeVisibilityCallback;
+pub const requestImeVisibility = platform.requestImeVisibility;
 
 export fn _force_zgraphics_exports() void {
     _ = compositor.ZG_CompositorInitialize;
@@ -60,6 +62,14 @@ export fn _force_zgraphics_exports() void {
     _ = ZG_CmdPushConstants;
     _ = ZG_CmdBindIndexBuffer;
     _ = ZG_CmdDrawIndexed;
+    _ = ZG_DetachNativeWindow;
+    _ = ZG_ReplaceNativeWindow;
+    _ = ZG_SetImeVisibilityCallback;
+    _ = ZG_RequestImeVisibility;
+    _ = ZG_AndroidWrapNativeWindow;
+    _ = ZG_AndroidDispatchTouch;
+    _ = ZG_AndroidDispatchText;
+    _ = ZG_AndroidDispatchKey;
 }
 
 /// The internal structure representing a graphics surface.
@@ -281,6 +291,8 @@ pub export fn ZG_DestroyWindow(window: ?ZawraGraphicsHandle) void {
     if (builtin.os.tag == .linux and !builtin.abi.isAndroid()) {
         const linux_platform = @import("platform/linux.zig");
         linux_platform.destroyWindow(@ptrCast(@alignCast(window)));
+    } else if (builtin.os.tag == .linux and builtin.abi.isAndroid()) {
+        vulkan.androidDestroyWindow(window);
     }
     if (builtin.os.tag == .macos) macos_metal.destroyWindow(@ptrCast(window));
 }
@@ -358,7 +370,7 @@ pub export fn ZG_SetWindowTitle(window: ?ZawraGraphicsWindow, title: [*:0]const 
 /// `wl_surface.preferred_buffer_scale` when supported by headers).
 pub export fn ZG_GetWindowScale(window: ?ZawraGraphicsWindow) callconv(.c) f32 {
     if (window == null) return 1.0;
-    if (builtin.os.tag == .linux and !builtin.abi.isAndroid()) {
+    if (builtin.os.tag == .linux) {
         return vulkan.getWindowScale(window);
     }
     return 1.0;
@@ -367,7 +379,7 @@ pub export fn ZG_GetWindowScale(window: ?ZawraGraphicsWindow) callconv(.c) f32 {
 /// Overrides the stored per-window DPI scale factor when `scale > 0.0`.
 pub export fn ZG_SetWindowScale(window: ?ZawraGraphicsWindow, scale: f32) callconv(.c) void {
     if (window == null) return;
-    if (builtin.os.tag == .linux and !builtin.abi.isAndroid()) {
+    if (builtin.os.tag == .linux) {
         vulkan.setWindowScale(window, scale);
     }
 }
@@ -375,7 +387,7 @@ pub export fn ZG_SetWindowScale(window: ?ZawraGraphicsWindow, scale: f32) callco
 /// Associates an opaque caller-owned pointer with `window`.
 pub export fn ZG_SetWindowUserData(window: ?ZawraGraphicsWindow, user_data: ?*anyopaque) callconv(.c) void {
     if (window == null) return;
-    if (builtin.os.tag == .linux and !builtin.abi.isAndroid()) {
+    if (builtin.os.tag == .linux) {
         vulkan.setWindowUserData(window, user_data);
     }
 }
@@ -383,20 +395,20 @@ pub export fn ZG_SetWindowUserData(window: ?ZawraGraphicsWindow, user_data: ?*an
 /// Retrieves the opaque caller-owned pointer associated with `window`.
 pub export fn ZG_GetWindowUserData(window: ?ZawraGraphicsWindow) callconv(.c) ?*anyopaque {
     if (window == null) return null;
-    if (builtin.os.tag == .linux and !builtin.abi.isAndroid()) {
+    if (builtin.os.tag == .linux) {
         return vulkan.getWindowUserData(window);
     }
     return null;
 }
 
 /// Registers a per-window UTF-8 text input callback (invoked on key press/repeat
-/// when `libxkbcommon.so.0` is available at runtime).
+/// on Wayland when `libxkbcommon.so.0` is available, or via `ZG_AndroidDispatchText` on Android).
 pub export fn ZG_SetTextInputCallback(
     window: ?ZawraGraphicsWindow,
     cb: ?*const fn (text: [*]const u8, len: u32, user_data: ?*anyopaque) callconv(.c) void,
 ) callconv(.c) void {
     if (window == null) return;
-    if (builtin.os.tag == .linux and !builtin.abi.isAndroid()) {
+    if (builtin.os.tag == .linux) {
         vulkan.setTextInputCallback(window, cb);
     }
 }
@@ -409,8 +421,81 @@ pub export fn ZG_SetKeyExCallback(
     cb: ?*const fn (scancode: u32, keysym: u32, state: u32, modifiers: u32, user_data: ?*anyopaque) callconv(.c) void,
 ) callconv(.c) void {
     if (window == null) return;
-    if (builtin.os.tag == .linux and !builtin.abi.isAndroid()) {
+    if (builtin.os.tag == .linux) {
         vulkan.setKeyExCallback(window, cb);
+    }
+}
+
+/// Registers a per-window IME visibility callback (invoked when the UI requests
+/// showing or hiding the on-screen soft keyboard on Android).
+pub export fn ZG_SetImeVisibilityCallback(
+    window: ?ZawraGraphicsWindow,
+    cb: ?*const fn (visible: bool, user_data: ?*anyopaque) callconv(.c) void,
+) callconv(.c) void {
+    if (window == null) return;
+    if (builtin.os.tag == .linux) {
+        vulkan.setImeVisibilityCallback(window, cb);
+    }
+}
+
+/// Requests showing (`visible == true`) or hiding (`visible == false`) the platform
+/// soft keyboard / IME for `window`.
+pub export fn ZG_RequestImeVisibility(window: ?ZawraGraphicsWindow, visible: bool) callconv(.c) void {
+    if (window == null) return;
+    if (builtin.os.tag == .linux) {
+        vulkan.requestImeVisibility(window, visible);
+    }
+}
+
+/// Wraps an Android `ANativeWindow*` in a heap-allocated `AndroidWindowState`
+/// so `ZG_GetWindowScale`, `ZG_SetWindowUserData`, text/key/IME callbacks, and
+/// touch dispatch work identically to desktop windows. Free via `ZG_DestroyWindow`.
+pub export fn ZG_AndroidWrapNativeWindow(native_window: ?*anyopaque) callconv(.c) ?ZawraGraphicsWindow {
+    if (builtin.os.tag == .linux and builtin.abi.isAndroid()) {
+        return vulkan.androidWrapNativeWindow(native_window);
+    }
+    return null;
+}
+
+/// Dispatches an Android touch event (`action`: 0=DOWN, 1=UP, 2=MOVE, 3=CANCEL)
+/// into the registered pointer and scroll callbacks (converting vertical drag into
+/// scroll deltas).
+pub export fn ZG_AndroidDispatchTouch(
+    window: ?ZawraGraphicsWindow,
+    action: u32,
+    x: f32,
+    y: f32,
+    pointer_cb: ?*const fn (u32, f32, f32, u32, u32) callconv(.c) void,
+    scroll_cb: ?*const fn (f32, f32, f64, f64, u32, u32, u32) callconv(.c) void,
+) callconv(.c) void {
+    if (builtin.os.tag == .linux and builtin.abi.isAndroid()) {
+        vulkan.androidDispatchTouch(window, action, x, y, pointer_cb, scroll_cb);
+    }
+}
+
+/// Dispatches committed UTF-8 text from Android IME / soft keyboard into the
+/// window's registered `ZG_SetTextInputCallback`.
+pub export fn ZG_AndroidDispatchText(
+    window: ?ZawraGraphicsWindow,
+    text: [*]const u8,
+    len: u32,
+) callconv(.c) void {
+    if (builtin.os.tag == .linux and builtin.abi.isAndroid()) {
+        vulkan.androidDispatchText(window, text, len);
+    }
+}
+
+/// Dispatches a hardware/soft key event from Android into the window's registered
+/// `ZG_SetKeyExCallback`.
+pub export fn ZG_AndroidDispatchKey(
+    window: ?ZawraGraphicsWindow,
+    scancode: u32,
+    keysym: u32,
+    state: u32,
+    modifiers: u32,
+) callconv(.c) void {
+    if (builtin.os.tag == .linux and builtin.abi.isAndroid()) {
+        vulkan.androidDispatchKey(window, scancode, keysym, state, modifiers);
     }
 }
 
@@ -484,8 +569,7 @@ pub export fn ZG_GetNativeSurfaceHandle(window: ?ZawraGraphicsHandle) callconv(.
         return ZG_GetWaylandSurface(window);
     }
     if (builtin.os.tag == .linux and builtin.abi.isAndroid()) {
-        std.log.err("[Z-GRAPHICS] ZG_GetNativeSurfaceHandle: unsupported backend on Android (ANativeWindow surface query not yet implemented)", .{});
-        return null;
+        return vulkan.androidGetNativeWindow(window);
     }
     if (builtin.os.tag == .macos) {
         std.log.err("[Z-GRAPHICS] ZG_GetNativeSurfaceHandle: unsupported backend on macOS (Cocoa surface query not yet implemented)", .{});
@@ -996,6 +1080,30 @@ pub fn recreateSwapchainChecked(handle: ZawraGraphicsHandle, width: u32, height:
 
 pub export fn ZG_RecreateSwapchain(handle: ZawraGraphicsHandle, width: u32, height: u32) bool {
     return recreateSwapchainChecked(handle, width, height);
+}
+
+/// Detaches the native window (e.g. Android `ANativeWindow` on `onSurfaceDestroyed`)
+/// without destroying the Vulkan device, pipelines, buffers, or textures.
+pub export fn ZG_DetachNativeWindow(handle: ?ZawraGraphicsHandle) callconv(.c) void {
+    if (handle == null) return;
+    if (builtin.os.tag == .linux) {
+        vulkan.detachNativeWindow(@ptrCast(@alignCast(handle.?)));
+    }
+}
+
+/// Replaces the native window (e.g. Android `ANativeWindow` on `onSurfaceCreated`
+/// after backgrounding) while preserving the existing Vulkan device and GPU resources.
+pub export fn ZG_ReplaceNativeWindow(
+    handle: ?ZawraGraphicsHandle,
+    new_window: ?*anyopaque,
+    width: u32,
+    height: u32,
+) callconv(.c) bool {
+    if (handle == null) return false;
+    if (builtin.os.tag == .linux) {
+        return vulkan.replaceNativeWindow(@ptrCast(@alignCast(handle.?)), new_window, width, height);
+    }
+    return false;
 }
 
 /// Changes the surface MSAA sample count, recreating the surface render

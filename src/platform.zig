@@ -72,6 +72,17 @@ pub fn setKeyExCallback(
     backend.setKeyExCallback(window, cb);
 }
 
+pub fn setImeVisibilityCallback(
+    window: ?*anyopaque,
+    cb: ?*const fn (visible: bool, user_data: ?*anyopaque) callconv(.c) void,
+) void {
+    backend.setImeVisibilityCallback(window, cb);
+}
+
+pub fn requestImeVisibility(window: ?*anyopaque, visible: bool) void {
+    backend.requestImeVisibility(window, visible);
+}
+
 test "child-surface helpers handle null pointers safely" {
     setChildSurfaceDesync(null);
     setChildSurfacePassthroughInput(null, null);
