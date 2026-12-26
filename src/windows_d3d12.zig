@@ -167,6 +167,7 @@ extern "d3d12" fn D3D12CreateDevice(
 ) callconv(.c) HRESULT;
 
 const DXGI_FORMAT_R8G8B8A8_UNORM = 28;
+const DXGI_FORMAT_R8_UNORM = 61;
 const DXGI_USAGE_RENDER_TARGET_OUTPUT = 1 << (1 + 4);
 const DXGI_SWAP_EFFECT_FLIP_DISCARD = 4;
 const DXGI_SWAP_CHAIN_DESC1 = extern struct {
@@ -709,7 +710,7 @@ pub fn createTexture(surface: *D3D12Surface, desc: *const zgraphics.ZawraGraphic
         .Height = desc.height,
         .DepthOrArraySize = 1,
         .MipLevels = 1,
-        .Format = DXGI_FORMAT_R8G8B8A8_UNORM,
+        .Format = if (desc.format == .R8_Unorm) DXGI_FORMAT_R8_UNORM else DXGI_FORMAT_R8G8B8A8_UNORM,
         .SampleDesc = .{ .Count = 1, .Quality = 0 },
         .Layout = 1,
         .Flags = 1,

@@ -9,6 +9,10 @@ const submitAndWait = mod_types.submitAndWait;
 const VulkanSurface = mod_types.VulkanSurface;
 const VulkanTexture = mod_types.VulkanTexture;
 
+fn bytesPerPixel(vk_format: c.VkFormat) u32 {
+    return if (vk_format == c.VK_FORMAT_R8_UNORM) 1 else 4;
+}
+
 pub fn uploadTexture(surface: *VulkanSurface, texture: *VulkanTexture, data: ?*const anyopaque, dataLen: usize) bool {
     if (builtin.os.tag != .linux) return false;
     if (data == null or dataLen == 0) return false;
@@ -401,13 +405,17 @@ pub fn createTexture(surface: *VulkanSurface, desc: *const zgraphics.ZawraGraphi
     if (is_yuv) return createYUVTexture(surface, desc);
 
     _ = desc.external_handle;
+    const vk_format: c.VkFormat = switch (desc.format) {
+        .R8_Unorm => c.VK_FORMAT_R8_UNORM,
+        else => c.VK_FORMAT_R8G8B8A8_UNORM,
+    };
     const image_info = std.mem.zeroInit(c.VkImageCreateInfo, .{
         .sType = c.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
         .imageType = c.VK_IMAGE_TYPE_2D,
         .extent = .{ .width = desc.width, .height = desc.height, .depth = 1 },
         .mipLevels = 1,
         .arrayLayers = 1,
-        .format = c.VK_FORMAT_R8G8B8A8_UNORM,
+        .format = vk_format,
         .tiling = c.VK_IMAGE_TILING_OPTIMAL,
         .initialLayout = c.VK_IMAGE_LAYOUT_UNDEFINED,
         .usage = c.VK_IMAGE_USAGE_TRANSFER_SRC_BIT | c.VK_IMAGE_USAGE_TRANSFER_DST_BIT | c.VK_IMAGE_USAGE_SAMPLED_BIT,
@@ -459,7 +467,7 @@ pub fn createTexture(surface: *VulkanSurface, desc: *const zgraphics.ZawraGraphi
         .sType = c.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
         .image = image,
         .viewType = c.VK_IMAGE_VIEW_TYPE_2D,
-        .format = c.VK_FORMAT_R8G8B8A8_UNORM,
+        .format = vk_format,
         .subresourceRange = .{ .aspectMask = c.VK_IMAGE_ASPECT_COLOR_BIT, .baseMipLevel = 0, .levelCount = 1, .baseArrayLayer = 0, .layerCount = 1 },
     });
 
@@ -498,9 +506,8 @@ pub fn createTexture(surface: *VulkanSurface, desc: *const zgraphics.ZawraGraphi
         c.vkDestroyImage(surface.device, image, null);
         return null;
     };
-    // This path always creates an R8G8B8A8_UNORM image (see image_info
-    // above), regardless of desc.format; record that actual format.
-    tex.* = .{ .image = image, .memory = memory, .view = view, .width = desc.width, .height = desc.height, .sampler = sampler, .descriptor_set = null, .ycbcr_conversion = null, .format = desc.format, .vk_format = c.VK_FORMAT_R8G8B8A8_UNORM };
+    // Record the actual Vulkan image format created above (R8_UNORM or R8G8B8A8_UNORM).
+    tex.* = .{ .image = image, .memory = memory, .view = view, .width = desc.width, .height = desc.height, .sampler = sampler, .descriptor_set = null, .ycbcr_conversion = null, .format = desc.format, .vk_format = vk_format };
 
     if (surface.descriptor_set_layout != null and surface.descriptor_pool != null) {
         tex.descriptor_set = allocateDescriptorSet(surface, sampler, view) orelse tex.descriptor_set;
@@ -976,7 +983,8 @@ pub fn readbackTexture(surface: *VulkanSurface, texture: *VulkanTexture, out_buf
     if (texture.image == null) return false;
 
     const log = builtin.mode == .debug;
-    const image_size: usize = @as(usize, texture.width) * @as(usize, texture.height) * 4;
+    const bpp: usize = bytesPerPixel(texture.vk_format);
+    const image_size: usize = @as(usize, texture.width) * @as(usize, texture.height) * bpp;
     if (len < image_size) return false;
 
     const staging_info = std.mem.zeroInit(c.VkBufferCreateInfo, .{
@@ -1134,7 +1142,8 @@ pub fn uploadTextureRegion(
     const log = builtin.mode == .debug;
     if (log) std.debug.print("[Z-GRAPHICS] uploadTextureRegion: x={} y={} w={} h={} dataLen={} rowStride={} srcOff=({},{})\n", .{ x, y, width, height, data.len, rowStride, srcOffsetX, srcOffsetY });
 
-    const effective_row_stride = if (rowStride > 0) rowStride else width * 4;
+    const bpp: u32 = bytesPerPixel(texture.vk_format);
+    const effective_row_stride = if (rowStride > 0) rowStride else width * bpp;
     const bytes_per_row = effective_row_stride;
     const total_staging_size = @as(u64, bytes_per_row) * @as(u64, height);
 
@@ -1203,9 +1212,9 @@ pub fn uploadTextureRegion(
 
     var row: u32 = 0;
     while (row < height) : (row += 1) {
-        const src_row_start = @as(u64, srcOffsetY + row) * @as(u64, effective_row_stride) + @as(u64, srcOffsetX * 4);
+        const src_row_start = @as(u64, srcOffsetY + row) * @as(u64, effective_row_stride) + @as(u64, srcOffsetX) * @as(u64, bpp);
         const dst_row_start = @as(u64, row) * @as(u64, bytes_per_row);
-        const copy_bytes = @as(u64, width) * 4;
+        const copy_bytes = @as(u64, width) * @as(u64, bpp);
         if (src_row_start + copy_bytes <= data.len and dst_row_start + copy_bytes <= total_staging_size) {
             @memcpy(dst[dst_row_start .. dst_row_start + copy_bytes], src[src_row_start .. src_row_start + copy_bytes]);
         }
@@ -1250,7 +1259,7 @@ pub fn uploadTextureRegion(
 
     var region: c.VkBufferImageCopy = std.mem.zeroes(c.VkBufferImageCopy);
     region.bufferOffset = 0;
-    region.bufferRowLength = effective_row_stride / 4;
+    region.bufferRowLength = effective_row_stride / bpp;
     region.bufferImageHeight = height;
     region.imageSubresource.aspectMask = c.VK_IMAGE_ASPECT_COLOR_BIT;
     region.imageSubresource.mipLevel = 0;

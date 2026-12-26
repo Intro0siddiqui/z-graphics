@@ -874,6 +874,7 @@ pub const c = struct {
     pub const VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT: u32 = 1;
     pub const VK_IMAGE_TYPE_2D = 1;
     pub const VK_IMAGE_VIEW_TYPE_2D = 1;
+    pub const VK_FORMAT_R8_UNORM = 9;
     pub const VK_FORMAT_R8G8B8A8_UNORM = 37;
     pub const VK_IMAGE_TILING_OPTIMAL = 0;
     pub const VK_IMAGE_LAYOUT_UNDEFINED = 0;
@@ -1150,7 +1151,7 @@ pub const c = struct {
     pub const VK_MEMORY_PROPERTY_HOST_COHERENT_BIT = 1 << 1;
     pub const VK_SUBPASS_CONTENTS_INLINE = 0;
     pub const VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT = 1 << 17;
-    pub const VK_FORMAT_R32G32_SFLOAT = 101;
+    pub const VK_FORMAT_R32G32_SFLOAT = 103;
     pub const VK_VERTEX_INPUT_RATE_VERTEX = 0;
     pub const VK_VERTEX_INPUT_RATE_INSTANCE = 1;
 

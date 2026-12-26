@@ -1035,7 +1035,7 @@ fn testInstancedRendering(surface: zgraphics.ZawraGraphicsHandle) void {
         .{ .binding = 0, .stride = 16, .input_rate = 0 }, // per-vertex: pos(8) + texcoord(8) = 16
         .{ .binding = 1, .stride = 16, .input_rate = 1 }, // per-instance: instancePos(8) + instanceScale(8) = 16
     };
-    const r32g32_sfloat: u32 = 101; // VK_FORMAT_R32G32_SFLOAT
+    const r32g32_sfloat: u32 = 103; // VK_FORMAT_R32G32_SFLOAT
     const attributes = [_]zgraphics.ZawraGraphicsVertexAttribute{
         .{ .location = 0, .binding = 0, .format = r32g32_sfloat, .offset = 0 }, // inPosition
         .{ .location = 1, .binding = 0, .format = r32g32_sfloat, .offset = 8 }, // inTexCoord
@@ -1185,7 +1185,7 @@ fn testInstancedVertexBuffers(surface: zgraphics.ZawraGraphicsHandle) void {
         .{ .binding = 0, .stride = 16, .input_rate = 0 },
         .{ .binding = 1, .stride = 16, .input_rate = 0 },
     };
-    const r32g32_sfloat: u32 = 101; // VK_FORMAT_R32G32_SFLOAT
+    const r32g32_sfloat: u32 = 103; // VK_FORMAT_R32G32_SFLOAT
     const attributes = [_]zgraphics.ZawraGraphicsVertexAttribute{
         .{ .location = 0, .binding = 0, .format = r32g32_sfloat, .offset = 0 },
         .{ .location = 1, .binding = 0, .format = r32g32_sfloat, .offset = 8 },

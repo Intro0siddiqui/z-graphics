@@ -865,10 +865,14 @@ pub fn createTexture(surface: *MetalSurface, desc: *const zgraphics.ZawraGraphic
         mipmapped: usize,
     ) callconv(.c) ?*anyopaque;
     const texDesc_fn: Fn_texDesc = @ptrCast(p_objc_msgSend orelse return null);
+    const pixel_format: usize = switch (desc.format) {
+        .R8_Unorm => 10, // MTLPixelFormatR8Unorm
+        else => 70, // MTLPixelFormatRGBA8Unorm
+    };
     const descriptor = texDesc_fn(
         MTLTextureDescriptor,
         texture2DDescriptorWithPixelFormat,
-        @as(usize, @intFromEnum(desc.format)),
+        pixel_format,
         desc.width,
         desc.height,
         0,
@@ -971,8 +975,9 @@ pub fn uploadTextureRegion(
     const p_msgSend = p_objc_msgSend orelse return false;
     const replaceRegion_sel = sel("replaceRegion:mipmapLevel:withBytes:bytesPerRow:") orelse return false;
 
-    const effective_row_stride = if (rowStride > 0) rowStride else width * 4;
-    const src_byte_offset = @as(usize, srcOffsetY) * @as(usize, effective_row_stride) + @as(usize, srcOffsetX) * 4;
+    const bpp: u32 = if (texture.format == .R8_Unorm) 1 else 4;
+    const effective_row_stride = if (rowStride > 0) rowStride else width * bpp;
+    const src_byte_offset = @as(usize, srcOffsetY) * @as(usize, effective_row_stride) + @as(usize, srcOffsetX) * @as(usize, bpp);
     if (src_byte_offset >= data.len) return false;
     const src_ptr = data.ptr + src_byte_offset;
 
@@ -1003,9 +1008,10 @@ pub fn uploadTexture(
     dataLen: usize,
 ) bool {
     if (data == null or dataLen == 0) return false;
-    const clamped_len = @min(dataLen, @as(usize, texture.width) * @as(usize, texture.height) * 4);
+    const bpp: u32 = if (texture.format == .R8_Unorm) 1 else 4;
+    const clamped_len = @min(dataLen, @as(usize, texture.width) * @as(usize, texture.height) * @as(usize, bpp));
     const slice = @as([*]const u8, @ptrCast(data.?))[0..clamped_len];
-    const stride = if (texture.width > 0) texture.width * 4 else @as(u32, @intCast(@min(dataLen, 4)));
+    const stride = if (texture.width > 0) texture.width * bpp else @as(u32, @intCast(@min(dataLen, bpp)));
     return uploadTextureRegion(surface, texture, 0, 0, texture.width, texture.height, slice, stride, 0, 0);
 }
 
@@ -1022,7 +1028,8 @@ pub fn readbackTexture(
     const p_msgSend = p_objc_msgSend orelse return false;
     const getBytes_sel = sel("getBytes:bytesPerRow:fromRegion:mipmapLevel:") orelse return false;
 
-    const bytesPerRow: usize = @as(usize, texture.width) * 4;
+    const bpp: usize = if (texture.format == .R8_Unorm) 1 else 4;
+    const bytesPerRow: usize = @as(usize, texture.width) * bpp;
     const required_len: usize = bytesPerRow * @as(usize, texture.height);
     if (len < required_len) return false;
 
