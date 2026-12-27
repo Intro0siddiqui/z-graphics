@@ -408,6 +408,7 @@ pub fn createTexture(surface: *VulkanSurface, desc: *const zgraphics.ZawraGraphi
     _ = desc.external_handle;
     const vk_format: c.VkFormat = switch (desc.format) {
         .R8_Unorm => c.VK_FORMAT_R8_UNORM,
+        .B8G8R8A8_Unorm => c.VK_FORMAT_B8G8R8A8_UNORM,
         else => c.VK_FORMAT_R8G8B8A8_UNORM,
     };
     const image_info = std.mem.zeroInit(c.VkImageCreateInfo, .{

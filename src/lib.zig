@@ -609,6 +609,7 @@ pub const ZawraGraphicsTextureFormat = enum(u32) {
     NV12_2Plane = 2,
     P010_10bit = 3,
     R8_Unorm = 4,
+    B8G8R8A8_Unorm = 5,
 };
 
 pub const ZawraGraphicsTextureDesc = extern struct {
