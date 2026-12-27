@@ -784,6 +784,7 @@ pub const VulkanComputePipeline = struct {
 pub const VulkanTexture = struct {
     image: c.VkImage,
     memory: c.VkDeviceMemory,
+    extra_memories: [3]c.VkDeviceMemory = .{ null, null, null },
     view: c.VkImageView,
     width: u32,
     height: u32,

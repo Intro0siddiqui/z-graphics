@@ -246,6 +246,9 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
         });
 
         const device_features = std.mem.zeroInit(c.VkPhysicalDeviceFeatures, .{});
+        var ycbcr_features = c.VkPhysicalDeviceSamplerYcbcrConversionFeatures{
+            .samplerYcbcrConversion = 1,
+        };
         const device_extensions = [_][*:0]const u8{
             "VK_KHR_external_memory",
             "VK_KHR_external_memory_fd",
@@ -257,7 +260,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
 
         const device_create_info = c.VkDeviceCreateInfo{
             .sType = c.VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
-            .pNext = null,
+            .pNext = &ycbcr_features,
             .flags = 0,
             .queueCreateInfoCount = 1,
             .pQueueCreateInfos = @as([*]const c.VkDeviceQueueCreateInfo, @ptrCast(&queue_create_info)),
@@ -295,6 +298,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
                 };
                 const fallback_dmabuf_create_info = std.mem.zeroInit(c.VkDeviceCreateInfo, .{
                     .sType = c.VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+                    .pNext = &ycbcr_features,
                     .queueCreateInfoCount = 1,
                     .pQueueCreateInfos = @as([*]const c.VkDeviceQueueCreateInfo, @ptrCast(&queue_create_info)),
                     .pEnabledFeatures = &device_features,
@@ -319,6 +323,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
                     };
                     const opaque_fd_create_info = std.mem.zeroInit(c.VkDeviceCreateInfo, .{
                         .sType = c.VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+                        .pNext = &ycbcr_features,
                         .queueCreateInfoCount = 1,
                         .pQueueCreateInfos = @as([*]const c.VkDeviceQueueCreateInfo, @ptrCast(&queue_create_info)),
                         .pEnabledFeatures = &device_features,
@@ -343,6 +348,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
                 };
                 const ycbcr_create_info = std.mem.zeroInit(c.VkDeviceCreateInfo, .{
                     .sType = c.VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+                    .pNext = &ycbcr_features,
                     .queueCreateInfoCount = 1,
                     .pQueueCreateInfos = @as([*]const c.VkDeviceQueueCreateInfo, @ptrCast(&queue_create_info)),
                     .pEnabledFeatures = &device_features,

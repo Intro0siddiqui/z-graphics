@@ -33,6 +33,7 @@ export fn _force_zgraphics_exports() void {
     _ = compositor.ZG_CompositorResize;
     _ = compositor.ZG_CompositorGetSurfaceHandle;
     _ = ZG_ExportSurfaceDMABuf;
+    _ = ZG_ImportTextureDMABufMultiPlane;
     _ = ZG_ExportSurfaceSharedHandle;
     _ = ZG_ExportSurfaceFD;
     _ = ZG_ExportSurfaceIOSurface;
@@ -198,6 +199,33 @@ pub const ZawraGraphicsDMABufInfo = extern struct {
     drm_format: u32,
     drm_modifier: u64,
 };
+
+pub const DRM_FORMAT_NV12: u32 = 0x3231564E;
+pub const DRM_FORMAT_P010: u32 = 0x30313050;
+
+pub const DMABufPlane = extern struct {
+    fd: i32,
+    offset: u32,
+    stride: u32,
+    _pad: u32 = 0,
+};
+
+pub const ZawraGraphicsDMABufMultiPlaneInfo = extern struct {
+    width: u32,
+    height: u32,
+    drm_format: u32,
+    plane_count: u32,
+    drm_modifier: u64,
+    color_model: u32,
+    color_range: u32,
+    planes: [4]DMABufPlane,
+};
+
+comptime {
+    if (@sizeOf(DMABufPlane) != 16) @compileError("DMABufPlane ABI size mismatch");
+    if (@sizeOf(ZawraGraphicsDMABufMultiPlaneInfo) != 96) @compileError("ZawraGraphicsDMABufMultiPlaneInfo ABI size mismatch");
+    if (@alignOf(ZawraGraphicsDMABufMultiPlaneInfo) != 8) @compileError("ZawraGraphicsDMABufMultiPlaneInfo ABI alignment mismatch");
+}
 
 /// Exports the surface's render target as a dma-buf.
 ///
@@ -740,6 +768,26 @@ pub export fn ZG_ImportTextureDMABuf(
         return null;
     }
     if (builtin.os.tag == .linux) return @ptrCast(vulkan.importTextureDMABuf(@ptrCast(@alignCast(handle.?)), info));
+    return null;
+}
+
+/// Imports a single- or multi-plane Linux DMA-BUF (RGBA/BGRA, NV12, or P010)
+/// using explicit per-plane FD/offset/stride metadata and YCbCr color space.
+///
+/// Ownership: unconditionally takes ownership of all unique valid plane FDs on
+/// Linux — transferred to Vulkan on success, closed on failure.
+pub export fn ZG_ImportTextureDMABufMultiPlane(
+    handle: ?ZawraGraphicsHandle,
+    info: *const ZawraGraphicsDMABufMultiPlaneInfo,
+) ?ZawraGraphicsTexture {
+    if (handle == null) {
+        if (builtin.os.tag == .linux) {
+            const count: usize = @min(@as(usize, info.plane_count), 4);
+            vulkan.closeUniquePlaneFds(info.planes[0..count]);
+        }
+        return null;
+    }
+    if (builtin.os.tag == .linux) return @ptrCast(vulkan.importTextureDMABufMultiPlane(@ptrCast(@alignCast(handle.?)), info));
     return null;
 }
 

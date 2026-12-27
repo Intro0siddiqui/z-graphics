@@ -70,6 +70,8 @@ pub const c = struct {
     pub const DRM_FORMAT_MOD_INVALID: u64 = 0x00ffffffffffffff;
     pub const DRM_FORMAT_ABGR8888: u32 = 0x34324241;
     pub const DRM_FORMAT_ARGB8888: u32 = 0x34325241;
+    pub const DRM_FORMAT_NV12: u32 = 0x3231564E;
+    pub const DRM_FORMAT_P010: u32 = 0x30313050;
     pub const VK_FENCE_CREATE_SIGNALED_BIT: u32 = 1;
     pub const VK_NOT_READY: i32 = 1;
 
@@ -1193,11 +1195,62 @@ pub const c = struct {
 
     pub const VK_FORMAT_G8B8_R8_3PLANE_420_UNORM = 1000156000;
     pub const VK_FORMAT_G8_B8R8_2PLANE_420_UNORM = 1000156001;
-    pub const VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16 = 1000156008;
+    pub const VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16 = 1000156013;
     pub const VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_CREATE_INFO = 1000156000;
     pub const VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_INFO = 1000156001;
-    pub const VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709 = 1;
-    pub const VK_SAMPLER_YCBCR_RANGE_ITU_NARROW = 2;
+    pub const VK_STRUCTURE_TYPE_IMAGE_PLANE_MEMORY_REQUIREMENTS_INFO = 1000156003;
+    pub const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES = 1000156004;
+    pub const VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2 = 1000146001;
+    pub const VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2 = 1000146003;
+    pub const VK_STRUCTURE_TYPE_BIND_IMAGE_MEMORY_INFO = 1000157000;
+    pub const VK_STRUCTURE_TYPE_BIND_IMAGE_PLANE_MEMORY_INFO = 1000157002;
+    pub const VK_IMAGE_CREATE_DISJOINT_BIT: u32 = 0x00000200;
+    pub const VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709 = 2;
+    pub const VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_601 = 3;
+    pub const VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_2020 = 4;
+    pub const VK_SAMPLER_YCBCR_RANGE_ITU_FULL = 0;
+    pub const VK_SAMPLER_YCBCR_RANGE_ITU_NARROW = 1;
+
+    pub const VkPhysicalDeviceSamplerYcbcrConversionFeatures = extern struct {
+        sType: VkStructureType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES,
+        pNext: ?*anyopaque = null,
+        samplerYcbcrConversion: u32 = 0,
+    };
+
+    pub const VkImagePlaneMemoryRequirementsInfo = extern struct {
+        sType: VkStructureType = VK_STRUCTURE_TYPE_IMAGE_PLANE_MEMORY_REQUIREMENTS_INFO,
+        pNext: ?*const anyopaque = null,
+        planeAspect: u32,
+    };
+
+    pub const VkImageMemoryRequirementsInfo2 = extern struct {
+        sType: VkStructureType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2,
+        pNext: ?*const anyopaque = null,
+        image: VkImage,
+    };
+
+    pub const VkMemoryRequirements2 = extern struct {
+        sType: VkStructureType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2,
+        pNext: ?*anyopaque = null,
+        memoryRequirements: VkMemoryRequirements = undefined,
+    };
+
+    pub const VkBindImagePlaneMemoryInfo = extern struct {
+        sType: VkStructureType = VK_STRUCTURE_TYPE_BIND_IMAGE_PLANE_MEMORY_INFO,
+        pNext: ?*const anyopaque = null,
+        planeAspect: u32,
+    };
+
+    pub const VkBindImageMemoryInfo = extern struct {
+        sType: VkStructureType = VK_STRUCTURE_TYPE_BIND_IMAGE_MEMORY_INFO,
+        pNext: ?*const anyopaque = null,
+        image: VkImage,
+        memory: VkDeviceMemory,
+        memoryOffset: u64 = 0,
+    };
+
+    pub const PFN_vkGetImageMemoryRequirements2 = *const fn (VkDevice, *const VkImageMemoryRequirementsInfo2, *VkMemoryRequirements2) callconv(.c) void;
+    pub const PFN_vkBindImageMemory2 = *const fn (VkDevice, u32, [*]const VkBindImageMemoryInfo) callconv(.c) VkResult;
     pub const VK_COMPONENT_SWIZZLE_IDENTITY = 0;
     pub const VK_COMPONENT_SWIZZLE_ONE = 2;
     pub const VK_COMPONENT_SWIZZLE_R = 3;

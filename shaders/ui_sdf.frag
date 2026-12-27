@@ -118,6 +118,10 @@ void main() {
         }
     } else {
         // Mode 0: Standard 2D Signed Distance Field (SDF) Shape
+        if (radius <= 0.0 && border_width <= 0.0) {
+            outColor = fragColor;
+            return;
+        }
         float max_r = min(fragHalfSize.x, fragHalfSize.y);
         float r = clamp(radius, 0.0, max_r);
 

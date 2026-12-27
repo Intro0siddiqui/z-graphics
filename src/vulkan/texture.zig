@@ -343,7 +343,7 @@ pub fn createYUVTexture(surface: *VulkanSurface, desc: *const zgraphics.ZawraGra
     }
 
     const sampler_info = std.mem.zeroInit(c.VkSamplerCreateInfo, .{
-        .sType = 35,
+        .sType = 31,
         .magFilter = 1,
         .minFilter = 1,
         .addressModeU = 1,
@@ -891,6 +891,456 @@ pub fn importTextureDMABuf(
     return tex;
 }
 
+
+/// Closes each unique non-negative file descriptor in `planes` exactly once.
+/// VA-API NV12/P010 exports commonly reuse one FD across planes 0 and 1 with
+/// different offsets; deduplicating prevents double-close UB.
+pub fn closeUniquePlaneFds(planes: []const zgraphics.DMABufPlane) void {
+    if (builtin.os.tag != .linux) return;
+    for (planes, 0..) |plane, i| {
+        if (plane.fd < 0) continue;
+        var seen = false;
+        for (planes[0..i]) |prev| {
+            if (prev.fd == plane.fd) {
+                seen = true;
+                break;
+            }
+        }
+        if (!seen) {
+            _ = std.c.close(plane.fd);
+        }
+    }
+}
+
+fn closeRemainingPlaneFds(planes: []const zgraphics.DMABufPlane, imported: [4]bool) void {
+    if (builtin.os.tag != .linux) return;
+    for (planes, 0..) |plane, i| {
+        if (plane.fd < 0 or imported[i]) continue;
+        var skip = false;
+        for (planes, 0..) |other, j| {
+            if (other.fd == plane.fd and (imported[j] or j < i)) {
+                skip = true;
+                break;
+            }
+        }
+        if (!skip) {
+            _ = std.c.close(plane.fd);
+        }
+    }
+}
+
+/// Imports a single- or multi-plane Linux DMA-BUF (RGBA/BGRA, NV12, or P010)
+/// into a Vulkan texture with hardware `VkSamplerYcbcrConversion` for YUV formats.
+///
+/// Ownership: unconditionally takes ownership of all unique valid FDs in
+/// `info.planes[0..min(info.plane_count, 4)]` on Linux — transferred to Vulkan
+/// on success, closed on failure.
+pub fn importTextureDMABufMultiPlane(
+    surface: *VulkanSurface,
+    info: *const zgraphics.ZawraGraphicsDMABufMultiPlaneInfo,
+) ?*VulkanTexture {
+    if (builtin.os.tag != .linux or is_android) return null;
+
+    const plane_count_clamped: usize = @min(@as(usize, info.plane_count), 4);
+    const active_planes = info.planes[0..plane_count_clamped];
+
+    if (info.width == 0 or info.height == 0 or info.plane_count == 0 or info.plane_count > 4) {
+        closeUniquePlaneFds(active_planes);
+        return null;
+    }
+
+    // Validate plane metadata before touching Vulkan.
+    for (active_planes) |plane| {
+        if (plane.fd < 0 or plane.stride == 0) {
+            closeUniquePlaneFds(active_planes);
+            return null;
+        }
+    }
+
+    // Fast path: 1-plane packed RGB/RGBA/BGRA delegates to existing importer.
+    if (info.plane_count == 1 and info.drm_format != c.DRM_FORMAT_NV12 and info.drm_format != c.DRM_FORMAT_P010) {
+        const single = zgraphics.ZawraGraphicsDMABufInfo{
+            .fd = info.planes[0].fd,
+            .width = info.width,
+            .height = info.height,
+            .stride = info.planes[0].stride,
+            .offset = info.planes[0].offset,
+            .drm_format = info.drm_format,
+            .drm_modifier = info.drm_modifier,
+        };
+        return importTextureDMABuf(surface, &single);
+    }
+
+    if (!surface.external_memory_enabled or !surface.ycbcr_enabled) {
+        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] importTextureDMABufMultiPlane: external memory or YCbCr disabled\n", .{});
+        closeUniquePlaneFds(active_planes);
+        return null;
+    }
+
+    const vk_format: c.VkFormat = switch (info.drm_format) {
+        c.DRM_FORMAT_NV12 => c.VK_FORMAT_G8_B8R8_2PLANE_420_UNORM,
+        c.DRM_FORMAT_P010 => c.VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16,
+        else => {
+            if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] importTextureDMABufMultiPlane: unsupported multi-plane drm_format=0x{x}\n", .{info.drm_format});
+            closeUniquePlaneFds(active_planes);
+            return null;
+        },
+    };
+    if (info.plane_count != 2) {
+        closeUniquePlaneFds(active_planes);
+        return null;
+    }
+
+    const tex_format: zgraphics.ZawraGraphicsTextureFormat = switch (info.drm_format) {
+        c.DRM_FORMAT_NV12 => .NV12_2Plane,
+        c.DRM_FORMAT_P010 => .P010_10bit,
+        else => unreachable,
+    };
+
+    // Determine whether planes share one FD (contiguous/non-disjoint) or use distinct FDs (disjoint).
+    var is_disjoint = false;
+    for (active_planes[1..]) |plane| {
+        if (plane.fd != active_planes[0].fd) {
+            is_disjoint = true;
+            break;
+        }
+    }
+
+    // Resolve YCbCr conversion entry point up front before allocating resources.
+    var pfnCreateYcbcr = @as(?c.PFN_vkCreateSamplerYcbcrConversion, @ptrCast(@alignCast(c.vkGetDeviceProcAddr(surface.device, "vkCreateSamplerYcbcrConversion"))));
+    if (pfnCreateYcbcr == null) {
+        pfnCreateYcbcr = @as(?c.PFN_vkCreateSamplerYcbcrConversion, @ptrCast(@alignCast(c.vkGetDeviceProcAddr(surface.device, "vkCreateSamplerYcbcrConversionKHR"))));
+    }
+    const create_ycbcr_fn = pfnCreateYcbcr orelse {
+        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] importTextureDMABufMultiPlane: vkCreateSamplerYcbcrConversion unavailable\n", .{});
+        closeUniquePlaneFds(active_planes);
+        return null;
+    };
+
+    var pfnDestroyYcbcr = @as(?c.PFN_vkDestroySamplerYcbcrConversion, @ptrCast(@alignCast(c.vkGetDeviceProcAddr(surface.device, "vkDestroySamplerYcbcrConversion"))));
+    if (pfnDestroyYcbcr == null) {
+        pfnDestroyYcbcr = @as(?c.PFN_vkDestroySamplerYcbcrConversion, @ptrCast(@alignCast(c.vkGetDeviceProcAddr(surface.device, "vkDestroySamplerYcbcrConversionKHR"))));
+    }
+
+    const has_modifier = (info.drm_modifier != c.DRM_FORMAT_MOD_INVALID);
+    var plane_layouts: [4]c.VkSubresourceLayout = undefined;
+    for (active_planes, 0..) |plane, i| {
+        plane_layouts[i] = .{
+            .offset = plane.offset,
+            .size = 0,
+            .rowPitch = plane.stride,
+            .arrayPitch = 0,
+            .depthPitch = 0,
+        };
+    }
+
+    var explicit_modifier_info = std.mem.zeroInit(c.VkImageDrmFormatModifierExplicitCreateInfoEXT, .{
+        .sType = c.VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT,
+        .drmFormatModifier = info.drm_modifier,
+        .drmFormatModifierPlaneCount = info.plane_count,
+        .pPlaneLayouts = @as([*]const c.VkSubresourceLayout, @ptrCast(&plane_layouts)),
+    });
+
+    var external_image_info = std.mem.zeroInit(c.VkExternalMemoryImageCreateInfo, .{
+        .sType = c.VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
+        .handleTypes = c.VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
+        .pNext = if (has_modifier) &explicit_modifier_info else null,
+    });
+
+    const image_info = std.mem.zeroInit(c.VkImageCreateInfo, .{
+        .sType = c.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .pNext = &external_image_info,
+        .flags = if (is_disjoint) c.VK_IMAGE_CREATE_DISJOINT_BIT else 0,
+        .imageType = c.VK_IMAGE_TYPE_2D,
+        .extent = .{ .width = info.width, .height = info.height, .depth = 1 },
+        .mipLevels = 1,
+        .arrayLayers = 1,
+        .format = vk_format,
+        .tiling = if (has_modifier) c.VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT else c.VK_IMAGE_TILING_LINEAR,
+        .initialLayout = c.VK_IMAGE_LAYOUT_UNDEFINED,
+        .usage = c.VK_IMAGE_USAGE_SAMPLED_BIT,
+        .sharingMode = c.VK_SHARING_MODE_EXCLUSIVE,
+        .samples = c.VK_SAMPLE_COUNT_1_BIT,
+    });
+
+    var image: c.VkImage = null;
+    if (c.vkCreateImage(surface.device, &image_info, null, &image) != c.VK_SUCCESS) {
+        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] importTextureDMABufMultiPlane: vkCreateImage failed (format={d} modifier=0x{x} disjoint={})\n", .{ vk_format, info.drm_modifier, is_disjoint });
+        closeUniquePlaneFds(active_planes);
+        return null;
+    }
+
+    var primary_memory: c.VkDeviceMemory = null;
+    var extra_memories: [3]c.VkDeviceMemory = .{ null, null, null };
+
+    if (!is_disjoint) {
+        // Non-disjoint: all planes live in planes[0].fd.
+        const fd_props = queryFdMemoryTypes(surface, active_planes[0].fd, c.VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT) orelse {
+            closeUniquePlaneFds(active_planes);
+            c.vkDestroyImage(surface.device, image, null);
+            return null;
+        };
+        const mem_type_idx = findImportedMemoryType(surface, fd_props) orelse {
+            closeUniquePlaneFds(active_planes);
+            c.vkDestroyImage(surface.device, image, null);
+            return null;
+        };
+        var mem_reqs: c.VkMemoryRequirements = undefined;
+        c.vkGetImageMemoryRequirements(surface.device, image, &mem_reqs);
+
+        var dedicated_info = std.mem.zeroInit(c.VkMemoryDedicatedAllocateInfo, .{
+            .sType = c.VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,
+            .image = image,
+        });
+        var import_fd_info = std.mem.zeroInit(c.VkImportMemoryFdInfoKHR, .{
+            .sType = c.VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,
+            .pNext = &dedicated_info,
+            .handleType = c.VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
+            .fd = active_planes[0].fd,
+        });
+        const alloc_info = std.mem.zeroInit(c.VkMemoryAllocateInfo, .{
+            .sType = c.VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+            .pNext = &import_fd_info,
+            .allocationSize = mem_reqs.size,
+            .memoryTypeIndex = mem_type_idx,
+        });
+        if (c.vkAllocateMemory(surface.device, &alloc_info, null, &primary_memory) != c.VK_SUCCESS) {
+            closeUniquePlaneFds(active_planes);
+            c.vkDestroyImage(surface.device, image, null);
+            return null;
+        }
+        if (c.vkBindImageMemory(surface.device, image, primary_memory, 0) != c.VK_SUCCESS) {
+            c.vkFreeMemory(surface.device, primary_memory, null);
+            c.vkDestroyImage(surface.device, image, null);
+            return null;
+        }
+    } else {
+        // Disjoint: bind each plane's distinct DMA-BUF FD via vkGetImageMemoryRequirements2 + vkBindImageMemory2.
+        var pfnGetReqs2 = @as(?c.PFN_vkGetImageMemoryRequirements2, @ptrCast(@alignCast(c.vkGetDeviceProcAddr(surface.device, "vkGetImageMemoryRequirements2"))));
+        if (pfnGetReqs2 == null) {
+            pfnGetReqs2 = @as(?c.PFN_vkGetImageMemoryRequirements2, @ptrCast(@alignCast(c.vkGetDeviceProcAddr(surface.device, "vkGetImageMemoryRequirements2KHR"))));
+        }
+        var pfnBind2 = @as(?c.PFN_vkBindImageMemory2, @ptrCast(@alignCast(c.vkGetDeviceProcAddr(surface.device, "vkBindImageMemory2"))));
+        if (pfnBind2 == null) {
+            pfnBind2 = @as(?c.PFN_vkBindImageMemory2, @ptrCast(@alignCast(c.vkGetDeviceProcAddr(surface.device, "vkBindImageMemory2KHR"))));
+        }
+        const get_reqs2 = pfnGetReqs2 orelse {
+            closeUniquePlaneFds(active_planes);
+            c.vkDestroyImage(surface.device, image, null);
+            return null;
+        };
+        const bind2 = pfnBind2 orelse {
+            closeUniquePlaneFds(active_planes);
+            c.vkDestroyImage(surface.device, image, null);
+            return null;
+        };
+
+        const plane_aspects = [_]u32{ c.VK_IMAGE_ASPECT_PLANE_0_BIT, c.VK_IMAGE_ASPECT_PLANE_1_BIT, c.VK_IMAGE_ASPECT_PLANE_2_BIT };
+        var imported_flags: [4]bool = .{ false, false, false, false };
+        var plane_mems: [4]c.VkDeviceMemory = .{ null, null, null, null };
+        var plane_bind_infos: [4]c.VkBindImagePlaneMemoryInfo = undefined;
+        var bind_infos: [4]c.VkBindImageMemoryInfo = undefined;
+
+        for (active_planes, 0..) |plane, i| {
+            const fd_props = queryFdMemoryTypes(surface, plane.fd, c.VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT) orelse {
+                closeRemainingPlaneFds(active_planes, imported_flags);
+                for (plane_mems) |m| if (m != null) c.vkFreeMemory(surface.device, m, null);
+                c.vkDestroyImage(surface.device, image, null);
+                return null;
+            };
+            const mem_type_idx = findImportedMemoryType(surface, fd_props) orelse {
+                closeRemainingPlaneFds(active_planes, imported_flags);
+                for (plane_mems) |m| if (m != null) c.vkFreeMemory(surface.device, m, null);
+                c.vkDestroyImage(surface.device, image, null);
+                return null;
+            };
+            var plane_req_info = c.VkImagePlaneMemoryRequirementsInfo{
+                .planeAspect = plane_aspects[i],
+            };
+            const req_info = c.VkImageMemoryRequirementsInfo2{
+                .pNext = &plane_req_info,
+                .image = image,
+            };
+            var reqs2 = c.VkMemoryRequirements2{};
+            get_reqs2(surface.device, &req_info, &reqs2);
+
+            var dedicated_info = std.mem.zeroInit(c.VkMemoryDedicatedAllocateInfo, .{
+                .sType = c.VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,
+                .image = image,
+            });
+            var import_fd_info = std.mem.zeroInit(c.VkImportMemoryFdInfoKHR, .{
+                .sType = c.VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,
+                .pNext = &dedicated_info,
+                .handleType = c.VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
+                .fd = plane.fd,
+            });
+            const alloc_info = std.mem.zeroInit(c.VkMemoryAllocateInfo, .{
+                .sType = c.VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+                .pNext = &import_fd_info,
+                .allocationSize = reqs2.memoryRequirements.size,
+                .memoryTypeIndex = mem_type_idx,
+            });
+            if (c.vkAllocateMemory(surface.device, &alloc_info, null, &plane_mems[i]) != c.VK_SUCCESS) {
+                closeRemainingPlaneFds(active_planes, imported_flags);
+                for (plane_mems) |m| if (m != null) c.vkFreeMemory(surface.device, m, null);
+                c.vkDestroyImage(surface.device, image, null);
+                return null;
+            }
+            imported_flags[i] = true;
+            plane_bind_infos[i] = .{ .planeAspect = plane_aspects[i] };
+            bind_infos[i] = .{
+                .pNext = &plane_bind_infos[i],
+                .image = image,
+                .memory = plane_mems[i],
+                .memoryOffset = 0,
+            };
+        }
+
+        if (bind2(surface.device, info.plane_count, @ptrCast(&bind_infos)) != c.VK_SUCCESS) {
+            for (plane_mems) |m| if (m != null) c.vkFreeMemory(surface.device, m, null);
+            c.vkDestroyImage(surface.device, image, null);
+            return null;
+        }
+        primary_memory = plane_mems[0];
+        extra_memories[0] = plane_mems[1];
+        extra_memories[1] = plane_mems[2];
+        extra_memories[2] = plane_mems[3];
+    }
+
+    if (!transitionImportedImage(surface, image)) {
+        if (primary_memory != null) c.vkFreeMemory(surface.device, primary_memory, null);
+        for (extra_memories) |m| if (m != null) c.vkFreeMemory(surface.device, m, null);
+        c.vkDestroyImage(surface.device, image, null);
+        return null;
+    }
+
+    const ycbcr_model: u32 = switch (info.color_model) {
+        1 => c.VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_601,
+        2 => c.VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709,
+        3 => c.VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_2020,
+        else => c.VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709,
+    };
+    const ycbcr_range: u32 = switch (info.color_range) {
+        1 => c.VK_SAMPLER_YCBCR_RANGE_ITU_FULL,
+        else => c.VK_SAMPLER_YCBCR_RANGE_ITU_NARROW,
+    };
+
+    const conv_info = c.VkSamplerYcbcrConversionCreateInfo{
+        .sType = c.VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_CREATE_INFO,
+        .pNext = null,
+        .format = vk_format,
+        .ycbcrModel = ycbcr_model,
+        .ycbcrRange = ycbcr_range,
+        .components = .{
+            .r = c.VK_COMPONENT_SWIZZLE_IDENTITY,
+            .g = c.VK_COMPONENT_SWIZZLE_IDENTITY,
+            .b = c.VK_COMPONENT_SWIZZLE_IDENTITY,
+            .a = c.VK_COMPONENT_SWIZZLE_IDENTITY,
+        },
+        .xChromaOffset = c.VK_CHROMA_LOCATION_COSITED_EVEN,
+        .yChromaOffset = c.VK_CHROMA_LOCATION_COSITED_EVEN,
+        .chromaFilter = 1, // VK_FILTER_LINEAR
+        .forceExplicitReconstruction = 0,
+    };
+
+    var ycbcr_conv: c.VkSamplerYcbcrConversion = null;
+    if (create_ycbcr_fn(surface.device, &conv_info, null, &ycbcr_conv) != c.VK_SUCCESS) {
+        if (primary_memory != null) c.vkFreeMemory(surface.device, primary_memory, null);
+        for (extra_memories) |m| if (m != null) c.vkFreeMemory(surface.device, m, null);
+        c.vkDestroyImage(surface.device, image, null);
+        return null;
+    }
+
+    var ycbcr_link = c.VkSamplerYcbcrConversionInfo{
+        .sType = c.VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_INFO,
+        .pNext = null,
+        .conversion = ycbcr_conv,
+    };
+
+    const view_info = std.mem.zeroInit(c.VkImageViewCreateInfo, .{
+        .sType = c.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+        .pNext = &ycbcr_link,
+        .image = image,
+        .viewType = c.VK_IMAGE_VIEW_TYPE_2D,
+        .format = vk_format,
+        .components = .{
+            .r = @as(u32, c.VK_COMPONENT_SWIZZLE_IDENTITY),
+            .g = @as(u32, c.VK_COMPONENT_SWIZZLE_IDENTITY),
+            .b = @as(u32, c.VK_COMPONENT_SWIZZLE_IDENTITY),
+            .a = @as(u32, c.VK_COMPONENT_SWIZZLE_IDENTITY),
+        },
+        .subresourceRange = .{
+            .aspectMask = c.VK_IMAGE_ASPECT_COLOR_BIT,
+            .baseMipLevel = 0,
+            .levelCount = 1,
+            .baseArrayLayer = 0,
+            .layerCount = 1,
+        },
+    });
+    var view: c.VkImageView = null;
+    if (c.vkCreateImageView(surface.device, &view_info, null, &view) != c.VK_SUCCESS) {
+        if (pfnDestroyYcbcr) |fn_d| fn_d(surface.device, ycbcr_conv, null);
+        if (primary_memory != null) c.vkFreeMemory(surface.device, primary_memory, null);
+        for (extra_memories) |m| if (m != null) c.vkFreeMemory(surface.device, m, null);
+        c.vkDestroyImage(surface.device, image, null);
+        return null;
+    }
+
+    // Vulkan spec requires CLAMP_TO_EDGE (2) and no anisotropy/unnormalized coords for YCbCr samplers.
+    const sampler_info = std.mem.zeroInit(c.VkSamplerCreateInfo, .{
+        .sType = 31,
+        .pNext = &ycbcr_link,
+        .magFilter = 1,
+        .minFilter = 1,
+        .mipmapMode = 0,
+        .addressModeU = 2,
+        .addressModeV = 2,
+        .addressModeW = 2,
+        .anisotropyEnable = 0,
+        .unnormalizedCoordinates = 0,
+        .compareEnable = 0,
+        .compareOp = 0,
+    });
+    var sampler: c.VkSampler = null;
+    if (c.vkCreateSampler(surface.device, &sampler_info, null, &sampler) != c.VK_SUCCESS) {
+        c.vkDestroyImageView(surface.device, view, null);
+        if (pfnDestroyYcbcr) |fn_d| fn_d(surface.device, ycbcr_conv, null);
+        if (primary_memory != null) c.vkFreeMemory(surface.device, primary_memory, null);
+        for (extra_memories) |m| if (m != null) c.vkFreeMemory(surface.device, m, null);
+        c.vkDestroyImage(surface.device, image, null);
+        return null;
+    }
+
+    const tex = std.heap.c_allocator.create(VulkanTexture) catch {
+        c.vkDestroySampler(surface.device, sampler, null);
+        c.vkDestroyImageView(surface.device, view, null);
+        if (pfnDestroyYcbcr) |fn_d| fn_d(surface.device, ycbcr_conv, null);
+        if (primary_memory != null) c.vkFreeMemory(surface.device, primary_memory, null);
+        for (extra_memories) |m| if (m != null) c.vkFreeMemory(surface.device, m, null);
+        c.vkDestroyImage(surface.device, image, null);
+        return null;
+    };
+    tex.* = .{
+        .image = image,
+        .memory = primary_memory,
+        .extra_memories = extra_memories,
+        .view = view,
+        .width = info.width,
+        .height = info.height,
+        .sampler = sampler,
+        .descriptor_set = null,
+        .ycbcr_conversion = ycbcr_conv,
+        .format = tex_format,
+        .vk_format = vk_format,
+    };
+
+    if (surface.descriptor_set_layout != null and surface.descriptor_pool != null) {
+        tex.descriptor_set = allocateDescriptorSet(surface, sampler, view) orelse tex.descriptor_set;
+    }
+    surface.retainChild();
+    return tex;
+}
+
 pub fn destroyTexture(surface: *VulkanSurface, texture: *VulkanTexture) void {
     if (texture.descriptor_set != null and surface.descriptor_pool != null) {
         _ = c.vkFreeDescriptorSets(surface.device, surface.descriptor_pool, 1, @as([*]const c.VkDescriptorSet, @ptrCast(&texture.descriptor_set)));
@@ -903,6 +1353,9 @@ pub fn destroyTexture(surface: *VulkanSurface, texture: *VulkanTexture) void {
     }
     if (texture.view != null) c.vkDestroyImageView(surface.device, texture.view, null);
     if (texture.memory != null) c.vkFreeMemory(surface.device, texture.memory, null);
+    for (texture.extra_memories) |extra_mem| {
+        if (extra_mem != null) c.vkFreeMemory(surface.device, extra_mem, null);
+    }
     if (texture.image != null) c.vkDestroyImage(surface.device, texture.image, null);
     std.heap.c_allocator.destroy(texture);
     surface.releaseChild();
