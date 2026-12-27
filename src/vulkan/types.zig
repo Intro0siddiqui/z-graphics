@@ -49,7 +49,7 @@ pub const VulkanSurface = struct {
     window: ?*anyopaque,
     width: u32,
     height: u32,
-    present_mode: u32 = 2, // VK_PRESENT_MODE_FIFO_KHR default
+    present_mode: u32 = c.VK_PRESENT_MODE_MAILBOX_KHR, // 1: non-blocking present on hidden Wayland workspaces
     descriptor_pool: c.VkDescriptorPool = null,
     descriptor_set_layout: c.VkDescriptorSetLayout = null,
     render_pool: c.VkCommandPool = null,
