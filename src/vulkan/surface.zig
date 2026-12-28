@@ -1632,7 +1632,10 @@ pub fn querySupportedDMABufFormats(surface: *VulkanSurface, out_buf: []u8) usize
     var tok_buf: [48]u8 = undefined;
 
     for (specs, 0..) |spec, spec_idx| {
-        if (spec.is_ycbcr and !surface.ycbcr_enabled) continue;
+        if (spec.is_ycbcr and !surface.ycbcr_enabled) {
+            std.debug.print("[Z-GRAPHICS] querySupportedDMABufFormats: skipping {s} (vk_format={d}): ycbcr_enabled=false\n", .{ spec.fourccs[0], spec.vk_format });
+            continue;
+        }
 
         var mod_list = c.VkDrmFormatModifierPropertiesListEXT{
             .drmFormatModifierCount = 0,
@@ -1643,7 +1646,10 @@ pub fn querySupportedDMABufFormats(surface: *VulkanSurface, out_buf: []u8) usize
         };
         getFormatProps2(surface.physical_device, spec.vk_format, &fmt_props);
 
-        if (mod_list.drmFormatModifierCount == 0) continue;
+        if (mod_list.drmFormatModifierCount == 0) {
+            std.debug.print("[Z-GRAPHICS] querySupportedDMABufFormats: {s} (vk_format={d}) returned 0 DRM modifiers\n", .{ spec.fourccs[0], spec.vk_format });
+            continue;
+        }
         if (mod_list.drmFormatModifierCount > mod_stack.len) {
             std.debug.print("[Z-GRAPHICS] querySupportedDMABufFormats: driver reported {d} modifiers for format {d}, truncating to {d}\n", .{ mod_list.drmFormatModifierCount, spec.vk_format, mod_stack.len });
         }
@@ -1653,14 +1659,32 @@ pub fn querySupportedDMABufFormats(surface: *VulkanSurface, out_buf: []u8) usize
         getFormatProps2(surface.physical_device, spec.vk_format, &fmt_props);
         const actual_count: usize = @min(@as(usize, mod_list.drmFormatModifierCount), count);
 
+        var matched_for_spec: usize = 0;
+        var rej_invalid: usize = 0;
+        var rej_planes: usize = 0;
+        var rej_sampled: usize = 0;
+        var rej_chroma: usize = 0;
         for (mod_stack[0..actual_count]) |mp| {
-            if (mp.drmFormatModifier == c.DRM_FORMAT_MOD_INVALID) continue;
-            if (mp.drmFormatModifierPlaneCount != spec.required_planes) continue;
-            if ((mp.drmFormatModifierTilingFeatures & c.VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) == 0) continue;
+            if (mp.drmFormatModifier == c.DRM_FORMAT_MOD_INVALID) {
+                rej_invalid += 1;
+                continue;
+            }
+            if (mp.drmFormatModifierPlaneCount != spec.required_planes) {
+                rej_planes += 1;
+                continue;
+            }
+            if ((mp.drmFormatModifierTilingFeatures & c.VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) == 0) {
+                rej_sampled += 1;
+                continue;
+            }
             if (spec.is_ycbcr) {
                 const chroma_mask = c.VK_FORMAT_FEATURE_MIDPOINT_CHROMA_SAMPLES_BIT | c.VK_FORMAT_FEATURE_COSITED_CHROMA_SAMPLES_BIT;
-                if ((mp.drmFormatModifierTilingFeatures & chroma_mask) == 0) continue;
+                if ((mp.drmFormatModifierTilingFeatures & chroma_mask) == 0) {
+                    rej_chroma += 1;
+                    continue;
+                }
             }
+            matched_for_spec += 1;
             any_supported[spec_idx] = true;
             for (spec.fourccs) |fourcc| {
                 const tok = std.fmt.bufPrint(&tok_buf, "{s}:0x{x}", .{ fourcc, mp.drmFormatModifier }) catch |err| {
@@ -1671,6 +1695,11 @@ pub fn querySupportedDMABufFormats(surface: *VulkanSurface, out_buf: []u8) usize
                     std.debug.print("[Z-GRAPHICS] querySupportedDMABufFormats: out_buf full (cap={d}), dropping token '{s}'\n", .{ out_buf.len, tok });
                 }
             }
+        }
+        if (matched_for_spec == 0) {
+            std.debug.print("[Z-GRAPHICS] querySupportedDMABufFormats: {s} (vk_format={d}) had {d} modifiers, 0 matched (rej invalid={d} planes={d} sampled={d} chroma={d})\n", .{
+                spec.fourccs[0], spec.vk_format, actual_count, rej_invalid, rej_planes, rej_sampled, rej_chroma,
+            });
         }
     }
 
