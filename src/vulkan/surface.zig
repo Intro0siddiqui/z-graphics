@@ -1691,6 +1691,9 @@ pub fn querySupportedDMABufFormats(surface: *VulkanSurface, out_buf: []u8) usize
             if (spec.is_ycbcr) {
                 const chroma_mask = c.VK_FORMAT_FEATURE_MIDPOINT_CHROMA_SAMPLES_BIT | c.VK_FORMAT_FEATURE_COSITED_CHROMA_SAMPLES_BIT;
                 if ((mp.drmFormatModifierTilingFeatures & chroma_mask) == 0) {
+                    std.debug.print("[Z-GRAPHICS] querySupportedDMABufFormats: {s}:0x{x} planes={d} features=0x{x} missing chroma bits\n", .{
+                        spec.fourccs[0], mp.drmFormatModifier, mp.drmFormatModifierPlaneCount, mp.drmFormatModifierTilingFeatures,
+                    });
                     rej_chroma += 1;
                     continue;
                 }

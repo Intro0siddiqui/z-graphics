@@ -1229,8 +1229,8 @@ pub const VkPhysicalDeviceImageDrmFormatModifierInfoEXT = extern struct {
     pub const PFN_vkCreateSamplerYcbcrConversion = *const fn (VkDevice, *const VkSamplerYcbcrConversionCreateInfo, ?*const anyopaque, *VkSamplerYcbcrConversion) callconv(.c) VkResult;
     pub const PFN_vkDestroySamplerYcbcrConversion = *const fn (VkDevice, VkSamplerYcbcrConversion, ?*const anyopaque) callconv(.c) void;
 
-    pub const VK_FORMAT_G8B8_R8_3PLANE_420_UNORM = 1000156000;
-    pub const VK_FORMAT_G8_B8R8_2PLANE_420_UNORM = 1000156001;
+    pub const VK_FORMAT_G8B8_R8_3PLANE_420_UNORM = 1000156002;
+    pub const VK_FORMAT_G8_B8R8_2PLANE_420_UNORM = 1000156003;
     pub const VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16 = 1000156013;
     pub const VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_CREATE_INFO = 1000156000;
     pub const VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_INFO = 1000156001;
