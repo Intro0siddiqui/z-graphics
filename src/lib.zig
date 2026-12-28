@@ -34,6 +34,7 @@ export fn _force_zgraphics_exports() void {
     _ = compositor.ZG_CompositorGetSurfaceHandle;
     _ = ZG_ExportSurfaceDMABuf;
     _ = ZG_ImportTextureDMABufMultiPlane;
+    _ = ZG_QuerySupportedDMABufFormats;
     _ = ZG_ExportSurfaceSharedHandle;
     _ = ZG_ExportSurfaceFD;
     _ = ZG_ExportSurfaceIOSurface;
@@ -789,6 +790,24 @@ pub export fn ZG_ImportTextureDMABufMultiPlane(
     }
     if (builtin.os.tag == .linux) return @ptrCast(vulkan.importTextureDMABufMultiPlane(@ptrCast(@alignCast(handle.?)), info));
     return null;
+}
+
+/// Queries Vulkan-supported DRM format/modifier pairs for zero-copy DMA-BUF
+/// video import on Linux and writes a NUL-terminated comma-separated list into
+/// `out_buf[0..buf_cap]`. Returns bytes written excluding NUL, or 0 if unsupported.
+pub export fn ZG_QuerySupportedDMABufFormats(
+    handle: ?ZawraGraphicsHandle,
+    out_buf: ?[*]u8,
+    buf_cap: usize,
+) callconv(.c) usize {
+    if (handle == null or out_buf == null or buf_cap == 0) return 0;
+    if (builtin.os.tag == .linux) {
+        return vulkan.querySupportedDMABufFormats(
+            @ptrCast(@alignCast(handle.?)),
+            out_buf.?[0..buf_cap],
+        );
+    }
+    return 0;
 }
 
 pub const ExternalSurfaceKind = c_abi.ExternalSurfaceKind;

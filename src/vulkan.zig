@@ -87,6 +87,7 @@ pub const setPresentMode = surface.setPresentMode;
 pub const getSupportedPresentModes = surface.getSupportedPresentModes;
 pub const exportSurfaceFD = surface.exportSurfaceFD;
 pub const exportSurfaceDMABuf = surface.exportSurfaceDMABuf;
+pub const querySupportedDMABufFormats = surface.querySupportedDMABufFormats;
 
 // buffer
 pub const createBuffer = buffer.createBuffer;

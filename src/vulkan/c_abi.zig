@@ -58,6 +58,11 @@ pub const c = struct {
     pub const VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_PROPERTIES_EXT: u32 = 1000158005;
     pub const VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT: u32 = 1000158004;
     pub const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_DRM_FORMAT_MODIFIER_INFO_EXT: u32 = 1000158002;
+pub const VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2: u32 = 1000059002;
+pub const VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_EXT: u32 = 1000158000;
+pub const VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT: u32 = 0x00000001;
+pub const VK_FORMAT_FEATURE_MIDPOINT_CHROMA_SAMPLES_BIT: u32 = 0x00020000;
+pub const VK_FORMAT_FEATURE_COSITED_CHROMA_SAMPLES_BIT: u32 = 0x00800000;
     pub const VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO: u32 = 1000127000;
     pub const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2: u32 = 1000059004;
     pub const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO: u32 = 1000071008;
@@ -449,7 +454,38 @@ pub const c = struct {
         buffer: VkBuffer = null,
     };
 
-    pub const VkPhysicalDeviceImageDrmFormatModifierInfoEXT = extern struct {
+    pub const VkFormatProperties = extern struct {
+    linearTilingFeatures: u32 = 0,
+    optimalTilingFeatures: u32 = 0,
+    bufferFeatures: u32 = 0,
+};
+
+pub const VkFormatProperties2 = extern struct {
+    sType: u32 = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2,
+    pNext: ?*anyopaque = null,
+    formatProperties: VkFormatProperties = .{},
+};
+
+pub const VkDrmFormatModifierPropertiesEXT = extern struct {
+    drmFormatModifier: u64 = 0,
+    drmFormatModifierPlaneCount: u32 = 0,
+    drmFormatModifierTilingFeatures: u32 = 0,
+};
+
+pub const VkDrmFormatModifierPropertiesListEXT = extern struct {
+    sType: u32 = VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_EXT,
+    pNext: ?*anyopaque = null,
+    drmFormatModifierCount: u32 = 0,
+    pDrmFormatModifierProperties: ?[*]VkDrmFormatModifierPropertiesEXT = null,
+};
+
+pub const PFN_vkGetPhysicalDeviceFormatProperties2 = *const fn (
+    physicalDevice: VkPhysicalDevice,
+    format: VkFormat,
+    pFormatProperties: *VkFormatProperties2,
+) callconv(.c) void;
+
+pub const VkPhysicalDeviceImageDrmFormatModifierInfoEXT = extern struct {
         sType: VkStructureType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_DRM_FORMAT_MODIFIER_INFO_EXT,
         pNext: ?*const anyopaque = null,
         drmFormatModifier: u64,

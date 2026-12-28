@@ -1558,3 +1558,127 @@ pub fn exportSurfaceDMABuf(surface: *VulkanSurface, info: *zgraphics.ZawraGraphi
     });
     return true;
 }
+
+fn appendDMABufToken(out_buf: []u8, pos: *usize, token: []const u8) bool {
+    if (out_buf.len == 0) return false;
+    const need_comma: usize = if (pos.* > 0) 1 else 0;
+    // Reserve 1 byte for trailing NUL terminator
+    if (pos.* + need_comma + token.len + 1 > out_buf.len) return false;
+    if (need_comma == 1) {
+        out_buf[pos.*] = ',';
+        pos.* += 1;
+    }
+    @memcpy(out_buf[pos.* .. pos.* + token.len], token);
+    pos.* += token.len;
+    out_buf[pos.*] = 0;
+    return true;
+}
+
+/// Queries Vulkan-supported DRM format/modifier pairs for zero-copy DMA-BUF
+/// video import on Linux and writes a NUL-terminated comma-separated list
+/// (e.g. "NV12:0x0,NV12:0x...,P010:0x...,NV12,P010,AR24,XR24") into `out_buf`.
+///
+/// 100% vendor-neutral: queries the active VkPhysicalDevice via
+/// `VK_EXT_image_drm_format_modifier` (`vkGetPhysicalDeviceFormatProperties2`).
+/// Returns bytes written excluding trailing NUL, or 0 if unsupported.
+pub fn querySupportedDMABufFormats(surface: *VulkanSurface, out_buf: []u8) usize {
+    if (builtin.os.tag != .linux or is_android) return 0;
+    if (out_buf.len == 0) return 0;
+    out_buf[0] = 0;
+
+    if (!surface.dmabuf_enabled or !surface.drm_modifier_enabled) return 0;
+
+    const raw_fn = c.vkGetInstanceProcAddr(surface.instance, "vkGetPhysicalDeviceFormatProperties2") orelse
+        c.vkGetInstanceProcAddr(surface.instance, "vkGetPhysicalDeviceFormatProperties2KHR") orelse
+        return 0;
+    const getFormatProps2: c.PFN_vkGetPhysicalDeviceFormatProperties2 = @ptrCast(@alignCast(raw_fn));
+
+    const ProbeSpec = struct {
+        vk_format: c.VkFormat,
+        required_planes: u32,
+        is_ycbcr: bool,
+        fourccs: []const []const u8,
+    };
+
+    const specs = [_]ProbeSpec{
+        .{
+            .vk_format = c.VK_FORMAT_G8_B8R8_2PLANE_420_UNORM,
+            .required_planes = 2,
+            .is_ycbcr = true,
+            .fourccs = &.{"NV12"},
+        },
+        .{
+            .vk_format = c.VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16,
+            .required_planes = 2,
+            .is_ycbcr = true,
+            .fourccs = &.{"P010"},
+        },
+        .{
+            .vk_format = c.VK_FORMAT_B8G8R8A8_UNORM,
+            .required_planes = 1,
+            .is_ycbcr = false,
+            .fourccs = &.{ "AR24", "XR24" },
+        },
+    };
+
+    var pos: usize = 0;
+    var any_supported = [_]bool{ false, false, false };
+    var mod_stack: [64]c.VkDrmFormatModifierPropertiesEXT = undefined;
+    var tok_buf: [48]u8 = undefined;
+
+    for (specs, 0..) |spec, spec_idx| {
+        if (spec.is_ycbcr and !surface.ycbcr_enabled) continue;
+
+        var mod_list = c.VkDrmFormatModifierPropertiesListEXT{
+            .drmFormatModifierCount = 0,
+            .pDrmFormatModifierProperties = null,
+        };
+        var fmt_props = c.VkFormatProperties2{
+            .pNext = &mod_list,
+        };
+        getFormatProps2(surface.physical_device, spec.vk_format, &fmt_props);
+
+        if (mod_list.drmFormatModifierCount == 0) continue;
+        const count: usize = @min(@as(usize, mod_list.drmFormatModifierCount), mod_stack.len);
+        mod_list.drmFormatModifierCount = @intCast(count);
+        mod_list.pDrmFormatModifierProperties = &mod_stack;
+        getFormatProps2(surface.physical_device, spec.vk_format, &fmt_props);
+
+        for (mod_stack[0..count]) |mp| {
+            if (mp.drmFormatModifier == c.DRM_FORMAT_MOD_INVALID) continue;
+            if (mp.drmFormatModifierPlaneCount != spec.required_planes) continue;
+            if ((mp.drmFormatModifierTilingFeatures & c.VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) == 0) continue;
+            if (spec.is_ycbcr) {
+                const chroma_mask = c.VK_FORMAT_FEATURE_MIDPOINT_CHROMA_SAMPLES_BIT | c.VK_FORMAT_FEATURE_COSITED_CHROMA_SAMPLES_BIT;
+                if ((mp.drmFormatModifierTilingFeatures & chroma_mask) == 0) continue;
+            }
+            any_supported[spec_idx] = true;
+            for (spec.fourccs) |fourcc| {
+                const tok = std.fmt.bufPrint(&tok_buf, "{s}:0x{x}", .{ fourcc, mp.drmFormatModifier }) catch continue;
+                _ = appendDMABufToken(out_buf, &pos, tok);
+            }
+        }
+    }
+
+    // Append bare fallback tokens for every format that reported at least one supported modifier
+    for (specs, 0..) |spec, spec_idx| {
+        if (!any_supported[spec_idx]) continue;
+        for (spec.fourccs) |fourcc| {
+            _ = appendDMABufToken(out_buf, &pos, fourcc);
+        }
+    }
+
+    return pos;
+}
+
+test "appendDMABufToken formats comma-separated list with NUL termination and no partial truncation" {
+    var buf: [24]u8 = @splat(0xAA);
+    var pos: usize = 0;
+    try std.testing.expect(appendDMABufToken(&buf, &pos, "NV12:0x0"));
+    try std.testing.expect(appendDMABufToken(&buf, &pos, "P010:0x0"));
+    // Remaining space is 24 - 17 - 1 = 6 bytes, so ",AR24:0x0" (9 bytes) must not truncate mid-token
+    try std.testing.expect(!appendDMABufToken(&buf, &pos, "AR24:0x0"));
+    try std.testing.expect(appendDMABufToken(&buf, &pos, "NV12"));
+    try std.testing.expectEqualStrings("NV12:0x0,P010:0x0,NV12", buf[0..pos]);
+    try std.testing.expectEqual(@as(u8, 0), buf[pos]);
+}
