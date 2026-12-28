@@ -1012,12 +1012,20 @@ pub fn importTextureDMABufMultiPlane(
         else => unreachable,
     };
 
-    // Determine whether planes share one FD (contiguous/non-disjoint) or use distinct FDs (disjoint).
+    // Determine whether planes share one DMA-BUF object (contiguous/non-disjoint)
+    // or truly distinct BOs (disjoint). Separate dup()/SCM_RIGHTS FDs can alias the
+    // same kernel dma_buf inode, so compare (dev_major, dev_minor, ino) via statx.
     var is_disjoint = false;
     for (active_planes[1..]) |plane| {
         if (plane.fd != active_planes[0].fd) {
-            is_disjoint = true;
-            break;
+            var st0: std.os.linux.Statx = undefined;
+            var st1: std.os.linux.Statx = undefined;
+            const rc0 = std.os.linux.statx(active_planes[0].fd, "", std.os.linux.AT.EMPTY_PATH, .{ .INO = true }, &st0);
+            const rc1 = std.os.linux.statx(plane.fd, "", std.os.linux.AT.EMPTY_PATH, .{ .INO = true }, &st1);
+            if (rc0 != 0 or rc1 != 0 or st0.dev_major != st1.dev_major or st0.dev_minor != st1.dev_minor or st0.ino != st1.ino) {
+                is_disjoint = true;
+                break;
+            }
         }
     }
 
@@ -1116,9 +1124,29 @@ pub fn importTextureDMABufMultiPlane(
             return null;
         }
         if (c.vkBindImageMemory(surface.device, image, primary_memory, 0) != c.VK_SUCCESS) {
+            // active_planes[0].fd is now owned by primary_memory; close any extra aliased FDs.
+            for (active_planes[1..], 0..) |pl, idx| {
+                if (pl.fd != active_planes[0].fd) {
+                    var seen = false;
+                    for (active_planes[1 .. 1 + idx]) |prev| {
+                        if (prev.fd == pl.fd) { seen = true; break; }
+                    }
+                    if (!seen) _ = std.c.close(pl.fd);
+                }
+            }
             c.vkFreeMemory(surface.device, primary_memory, null);
             c.vkDestroyImage(surface.device, image, null);
             return null;
+        }
+        // Close extra aliased plane FDs (vkAllocateMemory consumed only active_planes[0].fd).
+        for (active_planes[1..], 0..) |pl, idx| {
+            if (pl.fd != active_planes[0].fd) {
+                var seen = false;
+                for (active_planes[1 .. 1 + idx]) |prev| {
+                    if (prev.fd == pl.fd) { seen = true; break; }
+                }
+                if (!seen) _ = std.c.close(pl.fd);
+            }
         }
     } else {
         // Disjoint: bind each plane's distinct DMA-BUF FD via vkGetImageMemoryRequirements2 + vkBindImageMemory2.
