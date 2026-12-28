@@ -152,15 +152,6 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
     }
     if (builtin.os.tag != .linux) return null;
     return blk: {
-        const app_info = std.mem.zeroInit(c.VkApplicationInfo, .{
-            .sType = c.VK_STRUCTURE_TYPE_APPLICATION_INFO,
-            .pApplicationName = "Zawra",
-            .applicationVersion = c.VK_MAKE_VERSION(1, 0, 0),
-            .pEngineName = "Zawra",
-            .engineVersion = c.VK_MAKE_VERSION(1, 0, 0),
-            .apiVersion = c.VK_API_VERSION_1_0,
-        });
-
         const instance_extension_sets = if (is_android)
             [_][]const [*:0]const u8{
                 // Preferred: Android surface + headless
@@ -172,8 +163,12 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
             }
         else
             [_][]const [*:0]const u8{
-                // Preferred: Wayland + headless + external memory
+                // Preferred: Wayland + headless + external memory + properties2
+                &.{ "VK_KHR_surface", "VK_KHR_wayland_surface", "VK_EXT_headless_surface", "VK_KHR_external_memory_capabilities", "VK_KHR_get_physical_device_properties2" },
+                // Wayland + headless + external memory (Vulkan 1.1+ core properties2)
                 &.{ "VK_KHR_surface", "VK_KHR_wayland_surface", "VK_EXT_headless_surface", "VK_KHR_external_memory_capabilities" },
+                // Headless + external memory + properties2
+                &.{ "VK_KHR_surface", "VK_EXT_headless_surface", "VK_KHR_external_memory_capabilities", "VK_KHR_get_physical_device_properties2" },
                 // Headless + external memory
                 &.{ "VK_KHR_surface", "VK_EXT_headless_surface", "VK_KHR_external_memory_capabilities" },
                 // Minimal headless
@@ -182,19 +177,35 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
                 &.{"VK_KHR_surface"},
             };
 
+        const api_versions = [_]u32{ c.VK_MAKE_VERSION(1, 1, 0), c.VK_API_VERSION_1_0 };
         var instance: c.VkInstance = null;
-        for (instance_extension_sets) |extension_set| {
-            const create_info = c.VkInstanceCreateInfo{
-                .sType = c.VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
-                .pNext = null,
-                .flags = 0,
-                .pApplicationInfo = &app_info,
-                .enabledLayerCount = 0,
-                .ppEnabledLayerNames = null,
-                .enabledExtensionCount = @intCast(extension_set.len),
-                .ppEnabledExtensionNames = @ptrCast(extension_set.ptr),
-            };
-            if (c.vkCreateInstance(&create_info, null, &instance) == c.VK_SUCCESS) break;
+        outer: for (api_versions) |api_ver| {
+            const app_info = std.mem.zeroInit(c.VkApplicationInfo, .{
+                .sType = c.VK_STRUCTURE_TYPE_APPLICATION_INFO,
+                .pApplicationName = "Zawra",
+                .applicationVersion = c.VK_MAKE_VERSION(1, 0, 0),
+                .pEngineName = "Zawra",
+                .engineVersion = c.VK_MAKE_VERSION(1, 0, 0),
+                .apiVersion = api_ver,
+            });
+            for (instance_extension_sets) |extension_set| {
+                const create_info = c.VkInstanceCreateInfo{
+                    .sType = c.VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+                    .pNext = null,
+                    .flags = 0,
+                    .pApplicationInfo = &app_info,
+                    .enabledLayerCount = 0,
+                    .ppEnabledLayerNames = null,
+                    .enabledExtensionCount = @intCast(extension_set.len),
+                    .ppEnabledExtensionNames = @ptrCast(extension_set.ptr),
+                };
+                if (c.vkCreateInstance(&create_info, null, &instance) == c.VK_SUCCESS) {
+                    if (api_ver == c.VK_API_VERSION_1_0) {
+                        std.debug.print("[Z-GRAPHICS] createSurface: Vulkan 1.1 instance creation failed; fell back to Vulkan 1.0\n", .{});
+                    }
+                    break :outer;
+                }
+            }
         }
         if (instance == null) break :blk null;
 
