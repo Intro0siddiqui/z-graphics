@@ -14,6 +14,10 @@ const PipelineVariant = mod_types.PipelineVariant;
 const VulkanCommandBuffer = mod_types.VulkanCommandBuffer;
 const StorageBinding = mod_types.StorageBinding;
 const LayerPushConstants = mod_types.LayerPushConstants;
+const MAX_YCBCR_CONFIGS = mod_types.MAX_YCBCR_CONFIGS;
+const YcbcrKey = mod_types.YcbcrKey;
+const YcbcrPipelineVariant = mod_types.YcbcrPipelineVariant;
+const mod_surface = @import("surface.zig");
 
 /// Copies SPIR-V bytes for long-term retention (pipeline lazy rebuild /
 /// shader-module record). Caller owns the result (page_allocator).
@@ -118,17 +122,18 @@ pub fn buildColorBlendState(
 /// All compiled variants are destroyed together in `destroyPipeline` after
 /// `vkDeviceWaitIdle`. On failure the existing active pipeline and cache are
 /// left untouched.
-fn rebuildPipeline(
+fn compileGraphicsPipelineWithLayout(
     surface: *VulkanSurface,
-    pipeline: *VulkanPipeline,
+    pipeline: *const VulkanPipeline,
+    pipeline_layout: c.VkPipelineLayout,
     target_render_pass: c.VkRenderPass,
     target_sig: PipelineSignature,
-) bool {
-    const vert_code = pipeline.vert_spirv orelse return false;
-    const frag_code = pipeline.frag_spirv orelse return false;
-    const vert_module = createShaderModule(surface.device, vert_code) orelse return false;
+) ?c.VkPipeline {
+    const vert_code = pipeline.vert_spirv orelse return null;
+    const frag_code = pipeline.frag_spirv orelse return null;
+    const vert_module = createShaderModule(surface.device, vert_code) orelse return null;
     defer c.vkDestroyShaderModule(surface.device, vert_module, null);
-    const frag_module = createShaderModule(surface.device, frag_code) orelse return false;
+    const frag_module = createShaderModule(surface.device, frag_code) orelse return null;
     defer c.vkDestroyShaderModule(surface.device, frag_module, null);
 
     const shader_stages = [_]c.VkPipelineShaderStageCreateInfo{
@@ -184,15 +189,26 @@ fn rebuildPipeline(
         .pDepthStencilState = selectDepthStencilState(pipeline.stencil, target_sig.depth_format, &stencil_depth_state, &default_depth_stencil_state),
         .pColorBlendState = &color_blending,
         .pDynamicState = &dynamic_state_info,
-        .layout = pipeline.layout,
+        .layout = pipeline_layout,
         .renderPass = target_render_pass,
         .subpass = 0,
     };
     var new_pipeline: c.VkPipeline = null;
-    if (c.vkCreateGraphicsPipelines(surface.device, null, 1, @as([*]const c.VkGraphicsPipelineCreateInfo, @ptrCast(&pipeline_info)), null, &new_pipeline) != c.VK_SUCCESS) {
-        std.debug.print("[Z-GRAPHICS] cmdBindPipeline: pipeline rebuild failed (renderPass={any} samples={d} color_attachments={d})\n", .{ target_render_pass, target_sig.samples, target_sig.color_attachment_count });
-        return false;
+    const res = c.vkCreateGraphicsPipelines(surface.device, null, 1, @as([*]const c.VkGraphicsPipelineCreateInfo, @ptrCast(&pipeline_info)), null, &new_pipeline);
+    if (res != c.VK_SUCCESS or new_pipeline == null) {
+        std.debug.print("[Z-GRAPHICS] ERROR: compileGraphicsPipelineWithLayout failed result={d} (renderPass={any} samples={d} color_attachments={d})\n", .{ res, target_render_pass, target_sig.samples, target_sig.color_attachment_count });
+        return null;
     }
+    return new_pipeline;
+}
+
+fn rebuildPipeline(
+    surface: *VulkanSurface,
+    pipeline: *VulkanPipeline,
+    target_render_pass: c.VkRenderPass,
+    target_sig: PipelineSignature,
+) bool {
+    const new_pipeline = compileGraphicsPipelineWithLayout(surface, pipeline, pipeline.layout, target_render_pass, target_sig) orelse return false;
 
     pipeline.installVariant(std.heap.page_allocator, target_sig, target_render_pass, new_pipeline) catch {
         // new_pipeline has never been bound to any command buffer, so it is
@@ -202,6 +218,70 @@ fn rebuildPipeline(
     };
     pipeline.surface = surface;
     return true;
+}
+
+pub const YcbcrBoundPipeline = struct {
+    pipeline: c.VkPipeline,
+    layout: c.VkPipelineLayout,
+};
+
+pub fn getOrCreateYcbcrPipelineForCmd(
+    cmd: *const VulkanCommandBuffer,
+    pipeline: *VulkanPipeline,
+    key: YcbcrKey,
+) ?YcbcrBoundPipeline {
+    const surface = cmd.surface;
+    var target_render_pass = surface.render_pass;
+    var target_sig = PipelineSignature{
+        .samples = surface.msaa_samples,
+        .color_format = c.VK_FORMAT_R8G8B8A8_UNORM,
+        .depth_format = surfaceDepthFormat(surface),
+        .color_attachment_count = 1,
+    };
+    if (cmd.has_active_render_pass and cmd.active_render_pass != null) {
+        target_render_pass = cmd.active_render_pass;
+        target_sig = .{
+            .samples = cmd.active_samples,
+            .color_format = cmd.active_color_format,
+            .depth_format = cmd.active_depth_format,
+            .color_attachment_count = cmd.active_color_attachment_count,
+        };
+    }
+
+    for (pipeline.ycbcr_variants[0..pipeline.ycbcr_variant_count]) |variant| {
+        if (variant.key.eql(key) and variant.sig.eql(target_sig)) {
+            return .{ .pipeline = variant.pipeline, .layout = variant.layout };
+        }
+    }
+
+    if (pipeline.ycbcr_variant_count >= MAX_YCBCR_CONFIGS) {
+        std.debug.print(
+            "[Z-GRAPHICS] ERROR: getOrCreateYcbcrPipelineForCmd: variant cache full ({d}/{d})\n",
+            .{ pipeline.ycbcr_variant_count, MAX_YCBCR_CONFIGS },
+        );
+        return null;
+    }
+
+    if (pipeline.vert_spirv == null or pipeline.frag_spirv == null) {
+        std.debug.print("[Z-GRAPHICS] ERROR: getOrCreateYcbcrPipelineForCmd: pipeline has no retained SPIR-V; cannot derive YCbCr variant\n", .{});
+        return null;
+    }
+
+    const entry = mod_surface.getOrCreateYcbcrEntry(surface, key) orelse return null;
+    const vk_pipe = compileGraphicsPipelineWithLayout(surface, pipeline, entry.pipeline_layout, target_render_pass, target_sig) orelse return null;
+
+    pipeline.ycbcr_variants[pipeline.ycbcr_variant_count] = .{
+        .key = key,
+        .sig = target_sig,
+        .pipeline = vk_pipe,
+        .layout = entry.pipeline_layout,
+    };
+    pipeline.ycbcr_variant_count += 1;
+    std.debug.print(
+        "[Z-GRAPHICS] Compiled YCbCr pipeline variant {d}/{d}: format={d} model={d} range={d} samples={d}\n",
+        .{ pipeline.ycbcr_variant_count, MAX_YCBCR_CONFIGS, key.vk_format, key.ycbcr_model, key.ycbcr_range, target_sig.samples },
+    );
+    return .{ .pipeline = vk_pipe, .layout = entry.pipeline_layout };
 }
 
 pub fn createShaderModule(device: c.VkDevice, code: []const u8) ?c.VkShaderModule {
@@ -384,6 +464,11 @@ pub fn destroyPipeline(surface: *VulkanSurface, pipeline: *VulkanPipeline) void 
                 c.vkDestroyPipeline(surface.device, variant.pipeline, null);
             }
         }
+        for (pipeline.ycbcr_variants[0..pipeline.ycbcr_variant_count]) |*variant| {
+            if (variant.pipeline != null) c.vkDestroyPipeline(surface.device, variant.pipeline, null);
+            variant.* = .{};
+        }
+        pipeline.ycbcr_variant_count = 0;
         if (pipeline.layout != null) c.vkDestroyPipelineLayout(surface.device, pipeline.layout, null);
     }
     pipeline.variants.deinit(std.heap.page_allocator);
@@ -437,6 +522,10 @@ pub fn cmdBindPipeline(cmd: *VulkanCommandBuffer, pipeline: *VulkanPipeline) voi
 
     c.vkCmdBindPipeline(cmd.cmd, c.VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.pipeline);
     cmd.pipeline_layout = pipeline.layout;
+    cmd.active_pipeline = pipeline;
+    cmd.active_standard_pipeline = pipeline.pipeline;
+    cmd.active_standard_layout = pipeline.layout;
+    cmd.active_ycbcr_key = null;
 }
 
 pub fn createComputePipeline(

@@ -8,7 +8,9 @@ const waitFenceIfPending = mod_types.waitFenceIfPending;
 const submitAndWait = mod_types.submitAndWait;
 const VulkanSurface = mod_types.VulkanSurface;
 const VulkanTexture = mod_types.VulkanTexture;
+const YcbcrKey = mod_types.YcbcrKey;
 const is_android = mod_types.is_android;
+const mod_surface = @import("surface.zig");
 
 fn bytesPerPixel(vk_format: c.VkFormat) u32 {
     return if (vk_format == c.VK_FORMAT_R8_UNORM) 1 else 4;
@@ -247,18 +249,27 @@ pub fn mapYUVFormat(format: zgraphics.ZawraGraphicsTextureFormat) c.VkFormat {
     };
 }
 
-pub fn allocateDescriptorSet(surface: *VulkanSurface, sampler: c.VkSampler, image_view: c.VkImageView) ?c.VkDescriptorSet {
+pub fn allocateDescriptorSetWithLayout(
+    surface: *VulkanSurface,
+    layout: c.VkDescriptorSetLayout,
+    sampler: c.VkSampler,
+    image_view: c.VkImageView,
+) ?c.VkDescriptorSet {
+    if (surface.descriptor_pool == null or layout == null) {
+        std.debug.print("[Z-GRAPHICS] ERROR: allocateDescriptorSetWithLayout: null pool or layout (pool={any} layout={any})\n", .{ surface.descriptor_pool, layout });
+        return null;
+    }
     var descriptor_set: c.VkDescriptorSet = null;
     const alloc_info = c.VkDescriptorSetAllocateInfo{
         .sType = c.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
         .pNext = null,
         .descriptorPool = surface.descriptor_pool,
         .descriptorSetCount = 1,
-        .pSetLayouts = @as([*]const c.VkDescriptorSetLayout, @ptrCast(&surface.descriptor_set_layout)),
+        .pSetLayouts = @as([*]const c.VkDescriptorSetLayout, @ptrCast(&layout)),
     };
     const result = c.vkAllocateDescriptorSets(surface.device, &alloc_info, &descriptor_set);
     if (result != 0) {
-        std.debug.print("[ZG-DIAG] allocateDescriptorSet FAILED: result={d} pool={any} layout={any}\n", .{ result, surface.descriptor_pool, surface.descriptor_set_layout });
+        std.debug.print("[Z-GRAPHICS] ERROR: allocateDescriptorSetWithLayout FAILED: result={d} pool={any} layout={any}\n", .{ result, surface.descriptor_pool, layout });
         return null;
     }
 
@@ -279,6 +290,10 @@ pub fn allocateDescriptorSet(surface: *VulkanSurface, sampler: c.VkSampler, imag
     };
     c.vkUpdateDescriptorSets(surface.device, 1, @as([*]const c.VkWriteDescriptorSet, @ptrCast(&write_info)), 0, null);
     return descriptor_set;
+}
+
+pub fn allocateDescriptorSet(surface: *VulkanSurface, sampler: c.VkSampler, image_view: c.VkImageView) ?c.VkDescriptorSet {
+    return allocateDescriptorSetWithLayout(surface, surface.descriptor_set_layout, sampler, image_view);
 }
 
 pub fn createYUVTexture(surface: *VulkanSurface, desc: *const zgraphics.ZawraGraphicsTextureDesc) ?*VulkanTexture {
@@ -1006,20 +1021,11 @@ pub fn importTextureDMABufMultiPlane(
         }
     }
 
-    // Resolve YCbCr conversion entry point up front before allocating resources.
-    var pfnCreateYcbcr = @as(?c.PFN_vkCreateSamplerYcbcrConversion, @ptrCast(@alignCast(c.vkGetDeviceProcAddr(surface.device, "vkCreateSamplerYcbcrConversion"))));
-    if (pfnCreateYcbcr == null) {
-        pfnCreateYcbcr = @as(?c.PFN_vkCreateSamplerYcbcrConversion, @ptrCast(@alignCast(c.vkGetDeviceProcAddr(surface.device, "vkCreateSamplerYcbcrConversionKHR"))));
-    }
-    const create_ycbcr_fn = pfnCreateYcbcr orelse {
-        if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] importTextureDMABufMultiPlane: vkCreateSamplerYcbcrConversion unavailable\n", .{});
+    // Verify YCbCr conversion entry point up front before allocating GPU resources.
+    if (mod_surface.resolveCreateYcbcrConversion(surface.device) == null) {
+        std.debug.print("[Z-GRAPHICS] ERROR: importTextureDMABufMultiPlane: vkCreateSamplerYcbcrConversion unavailable\n", .{});
         closeUniquePlaneFds(active_planes);
         return null;
-    };
-
-    var pfnDestroyYcbcr = @as(?c.PFN_vkDestroySamplerYcbcrConversion, @ptrCast(@alignCast(c.vkGetDeviceProcAddr(surface.device, "vkDestroySamplerYcbcrConversion"))));
-    if (pfnDestroyYcbcr == null) {
-        pfnDestroyYcbcr = @as(?c.PFN_vkDestroySamplerYcbcrConversion, @ptrCast(@alignCast(c.vkGetDeviceProcAddr(surface.device, "vkDestroySamplerYcbcrConversionKHR"))));
     }
 
     const has_modifier = (info.drm_modifier != c.DRM_FORMAT_MOD_INVALID);
@@ -1214,47 +1220,41 @@ pub fn importTextureDMABufMultiPlane(
         return null;
     }
 
+    // Matches WebKit 0026 IPC contract: 0=BT.709, 1=BT.601, 2=BT.2020.
     const ycbcr_model: u32 = switch (info.color_model) {
+        0 => c.VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709,
         1 => c.VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_601,
-        2 => c.VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709,
-        3 => c.VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_2020,
-        else => c.VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709,
+        2 => c.VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_2020,
+        else => blk: {
+            std.debug.print("[Z-GRAPHICS] WARN: importTextureDMABufMultiPlane: unknown color_model={d}, defaulting to BT.709\n", .{info.color_model});
+            break :blk c.VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709;
+        },
     };
     const ycbcr_range: u32 = switch (info.color_range) {
+        0 => c.VK_SAMPLER_YCBCR_RANGE_ITU_NARROW,
         1 => c.VK_SAMPLER_YCBCR_RANGE_ITU_FULL,
-        else => c.VK_SAMPLER_YCBCR_RANGE_ITU_NARROW,
-    };
-
-    const conv_info = c.VkSamplerYcbcrConversionCreateInfo{
-        .sType = c.VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_CREATE_INFO,
-        .pNext = null,
-        .format = vk_format,
-        .ycbcrModel = ycbcr_model,
-        .ycbcrRange = ycbcr_range,
-        .components = .{
-            .r = c.VK_COMPONENT_SWIZZLE_IDENTITY,
-            .g = c.VK_COMPONENT_SWIZZLE_IDENTITY,
-            .b = c.VK_COMPONENT_SWIZZLE_IDENTITY,
-            .a = c.VK_COMPONENT_SWIZZLE_IDENTITY,
+        else => blk: {
+            std.debug.print("[Z-GRAPHICS] WARN: importTextureDMABufMultiPlane: unknown color_range={d}, defaulting to ITU_NARROW\n", .{info.color_range});
+            break :blk c.VK_SAMPLER_YCBCR_RANGE_ITU_NARROW;
         },
-        .xChromaOffset = c.VK_CHROMA_LOCATION_COSITED_EVEN,
-        .yChromaOffset = c.VK_CHROMA_LOCATION_COSITED_EVEN,
-        .chromaFilter = 1, // VK_FILTER_LINEAR
-        .forceExplicitReconstruction = 0,
     };
 
-    var ycbcr_conv: c.VkSamplerYcbcrConversion = null;
-    if (create_ycbcr_fn(surface.device, &conv_info, null, &ycbcr_conv) != c.VK_SUCCESS) {
+    const ycbcr_key = YcbcrKey{
+        .vk_format = vk_format,
+        .ycbcr_model = ycbcr_model,
+        .ycbcr_range = ycbcr_range,
+    };
+    const ycbcr_entry = mod_surface.getOrCreateYcbcrEntry(surface, ycbcr_key) orelse {
         if (primary_memory != null) c.vkFreeMemory(surface.device, primary_memory, null);
         for (extra_memories) |m| if (m != null) c.vkFreeMemory(surface.device, m, null);
         c.vkDestroyImage(surface.device, image, null);
         return null;
-    }
+    };
 
     var ycbcr_link = c.VkSamplerYcbcrConversionInfo{
         .sType = c.VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_INFO,
         .pNext = null,
-        .conversion = ycbcr_conv,
+        .conversion = ycbcr_entry.conversion,
     };
 
     const view_info = std.mem.zeroInit(c.VkImageViewCreateInfo, .{
@@ -1278,43 +1278,33 @@ pub fn importTextureDMABufMultiPlane(
         },
     });
     var view: c.VkImageView = null;
-    if (c.vkCreateImageView(surface.device, &view_info, null, &view) != c.VK_SUCCESS) {
-        if (pfnDestroyYcbcr) |fn_d| fn_d(surface.device, ycbcr_conv, null);
+    const view_res = c.vkCreateImageView(surface.device, &view_info, null, &view);
+    if (view_res != c.VK_SUCCESS or view == null) {
+        std.debug.print("[Z-GRAPHICS] ERROR: importTextureDMABufMultiPlane: vkCreateImageView failed result={d}\n", .{view_res});
         if (primary_memory != null) c.vkFreeMemory(surface.device, primary_memory, null);
         for (extra_memories) |m| if (m != null) c.vkFreeMemory(surface.device, m, null);
         c.vkDestroyImage(surface.device, image, null);
         return null;
     }
 
-    // Vulkan spec requires CLAMP_TO_EDGE (2) and no anisotropy/unnormalized coords for YCbCr samplers.
-    const sampler_info = std.mem.zeroInit(c.VkSamplerCreateInfo, .{
-        .sType = 31,
-        .pNext = &ycbcr_link,
-        .magFilter = 1,
-        .minFilter = 1,
-        .mipmapMode = 0,
-        .addressModeU = 2,
-        .addressModeV = 2,
-        .addressModeW = 2,
-        .anisotropyEnable = 0,
-        .unnormalizedCoordinates = 0,
-        .compareEnable = 0,
-        .compareOp = 0,
-    });
-    var sampler: c.VkSampler = null;
-    if (c.vkCreateSampler(surface.device, &sampler_info, null, &sampler) != c.VK_SUCCESS) {
+    const descriptor_set = allocateDescriptorSetWithLayout(
+        surface,
+        ycbcr_entry.descriptor_set_layout,
+        null, // sampler is immutable on the YCbCr descriptor set layout
+        view,
+    ) orelse {
         c.vkDestroyImageView(surface.device, view, null);
-        if (pfnDestroyYcbcr) |fn_d| fn_d(surface.device, ycbcr_conv, null);
         if (primary_memory != null) c.vkFreeMemory(surface.device, primary_memory, null);
         for (extra_memories) |m| if (m != null) c.vkFreeMemory(surface.device, m, null);
         c.vkDestroyImage(surface.device, image, null);
         return null;
-    }
+    };
 
     const tex = std.heap.c_allocator.create(VulkanTexture) catch {
-        c.vkDestroySampler(surface.device, sampler, null);
+        if (surface.descriptor_pool != null) {
+            _ = c.vkFreeDescriptorSets(surface.device, surface.descriptor_pool, 1, @as([*]const c.VkDescriptorSet, @ptrCast(&descriptor_set)));
+        }
         c.vkDestroyImageView(surface.device, view, null);
-        if (pfnDestroyYcbcr) |fn_d| fn_d(surface.device, ycbcr_conv, null);
         if (primary_memory != null) c.vkFreeMemory(surface.device, primary_memory, null);
         for (extra_memories) |m| if (m != null) c.vkFreeMemory(surface.device, m, null);
         c.vkDestroyImage(surface.device, image, null);
@@ -1327,16 +1317,14 @@ pub fn importTextureDMABufMultiPlane(
         .view = view,
         .width = info.width,
         .height = info.height,
-        .sampler = sampler,
-        .descriptor_set = null,
-        .ycbcr_conversion = ycbcr_conv,
+        .sampler = ycbcr_entry.sampler,
+        .descriptor_set = descriptor_set,
+        .ycbcr_conversion = ycbcr_entry.conversion,
+        .ycbcr_key = ycbcr_key,
         .format = tex_format,
         .vk_format = vk_format,
     };
 
-    if (surface.descriptor_set_layout != null and surface.descriptor_pool != null) {
-        tex.descriptor_set = allocateDescriptorSet(surface, sampler, view) orelse tex.descriptor_set;
-    }
     surface.retainChild();
     return tex;
 }
@@ -1345,11 +1333,14 @@ pub fn destroyTexture(surface: *VulkanSurface, texture: *VulkanTexture) void {
     if (texture.descriptor_set != null and surface.descriptor_pool != null) {
         _ = c.vkFreeDescriptorSets(surface.device, surface.descriptor_pool, 1, @as([*]const c.VkDescriptorSet, @ptrCast(&texture.descriptor_set)));
     }
-    if (texture.sampler != null) c.vkDestroySampler(surface.device, texture.sampler, null);
-    if (texture.ycbcr_conversion != null) {
-        var pfnDestroy = @as(?c.PFN_vkDestroySamplerYcbcrConversion, @ptrCast(@alignCast(c.vkGetDeviceProcAddr(surface.device, "vkDestroySamplerYcbcrConversion"))));
-        if (pfnDestroy == null) pfnDestroy = @as(?c.PFN_vkDestroySamplerYcbcrConversion, @ptrCast(@alignCast(c.vkGetDeviceProcAddr(surface.device, "vkDestroySamplerYcbcrConversionKHR"))));
-        if (pfnDestroy) |fn_destroy| fn_destroy(surface.device, texture.ycbcr_conversion, null);
+    // YCbCr textures borrow their immutable sampler and conversion from surface.ycbcr_cache.
+    if (texture.ycbcr_key == null) {
+        if (texture.sampler != null) c.vkDestroySampler(surface.device, texture.sampler, null);
+        if (texture.ycbcr_conversion != null) {
+            if (mod_surface.resolveDestroyYcbcrConversion(surface.device)) |fn_destroy| {
+                fn_destroy(surface.device, texture.ycbcr_conversion, null);
+            }
+        }
     }
     if (texture.view != null) c.vkDestroyImageView(surface.device, texture.view, null);
     if (texture.memory != null) c.vkFreeMemory(surface.device, texture.memory, null);
@@ -1370,6 +1361,10 @@ pub fn setTextureParams(
     wrapT: u32,
 ) bool {
     if (builtin.os.tag != .linux) return false;
+    if (texture.ycbcr_key != null) {
+        std.debug.print("[Z-GRAPHICS] ERROR: setTextureParams rejected on immutable YCbCr texture\n", .{});
+        return false;
+    }
 
     const vk_min_filter: u32 = switch (minFilter) {
         0, 2 => 0,

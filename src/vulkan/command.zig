@@ -13,6 +13,7 @@ const VulkanTexture = mod_types.VulkanTexture;
 const LayerPushConstants = mod_types.LayerPushConstants;
 const mod_surface = @import("surface.zig");
 const recreateSwapchain = mod_surface.recreateSwapchain;
+const mod_pipeline = @import("pipeline.zig");
 
 pub fn beginCommandBuffer(surface: *VulkanSurface) ?*VulkanCommandBuffer {
     if (builtin.os.tag != .linux) return null;
@@ -64,6 +65,10 @@ pub fn beginCommandBuffer(surface: *VulkanSurface) ?*VulkanCommandBuffer {
     surface.current_cmd.active_samples = surface.msaa_samples;
     surface.current_cmd.active_color_attachment_count = 1;
     surface.current_cmd.pipeline_layout = null;
+    surface.current_cmd.active_pipeline = null;
+    surface.current_cmd.active_standard_pipeline = null;
+    surface.current_cmd.active_standard_layout = null;
+    surface.current_cmd.active_ycbcr_key = null;
     surface.current_cmd.current_descriptor_set = null;
     surface.current_cmd.last_descriptor_set = null;
     inline for (0..16) |i| {
@@ -326,9 +331,37 @@ pub fn submitCommandBuffer(surface: *VulkanSurface, cmd: *VulkanCommandBuffer) v
 pub fn cmdBindTexture(cmd: *VulkanCommandBuffer, texture: *VulkanTexture, binding: u32) void {
     if (builtin.os.tag != .linux) return;
     if (cmd.pipeline_layout == null) {
-        std.debug.print("[ZG-DIAG] cmdBindTexture SKIPPED: pipeline_layout is null!\n", .{});
+        std.debug.print("[Z-GRAPHICS] ERROR: cmdBindTexture skipped: pipeline_layout is null\n", .{});
         return;
     }
+    if (texture.descriptor_set == null) {
+        std.debug.print("[Z-GRAPHICS] ERROR: cmdBindTexture skipped: texture descriptor_set is null (ycbcr={any})\n", .{texture.ycbcr_key != null});
+        return;
+    }
+
+    if (texture.ycbcr_key) |key| {
+        const already_bound = if (cmd.active_ycbcr_key) |active_key| active_key.eql(key) else false;
+        if (!already_bound) {
+            const pipeline = cmd.active_pipeline orelse {
+                std.debug.print("[Z-GRAPHICS] ERROR: cmdBindTexture: YCbCr texture bound with no active graphics pipeline\n", .{});
+                return;
+            };
+            const ycbcr_pipe = mod_pipeline.getOrCreateYcbcrPipelineForCmd(cmd, pipeline, key) orelse {
+                std.debug.print("[Z-GRAPHICS] ERROR: cmdBindTexture: failed to obtain YCbCr pipeline; skipping bind\n", .{});
+                return;
+            };
+            c.vkCmdBindPipeline(cmd.cmd, c.VK_PIPELINE_BIND_POINT_GRAPHICS, ycbcr_pipe.pipeline);
+            cmd.pipeline_layout = ycbcr_pipe.layout;
+            cmd.active_ycbcr_key = key;
+        }
+    } else if (cmd.active_ycbcr_key != null) {
+        if (cmd.active_standard_pipeline != null and cmd.active_standard_layout != null) {
+            c.vkCmdBindPipeline(cmd.cmd, c.VK_PIPELINE_BIND_POINT_GRAPHICS, cmd.active_standard_pipeline);
+            cmd.pipeline_layout = cmd.active_standard_layout;
+        }
+        cmd.active_ycbcr_key = null;
+    }
+
     cmd.current_descriptor_set = texture.descriptor_set;
     const sets = [_]c.VkDescriptorSet{texture.descriptor_set};
     c.vkCmdBindDescriptorSets(cmd.cmd, c.VK_PIPELINE_BIND_POINT_GRAPHICS, cmd.pipeline_layout.?, binding, 1, @as([*]const c.VkDescriptorSet, @ptrCast(&sets)), 0, null);

@@ -10,6 +10,10 @@ const createMainRenderPass = mod_types.createMainRenderPass;
 const createCommandPoolBundle = mod_types.createCommandPoolBundle;
 const VulkanSurface = mod_types.VulkanSurface;
 const MAX_SWAPCHAIN_IMAGES = mod_types.MAX_SWAPCHAIN_IMAGES;
+const MAX_YCBCR_CONFIGS = mod_types.MAX_YCBCR_CONFIGS;
+const YcbcrKey = mod_types.YcbcrKey;
+const YcbcrEntry = mod_types.YcbcrEntry;
+const LayerPushConstants = mod_types.LayerPushConstants;
 const destroyOffscreenImage = mod_types.destroyOffscreenImage;
 const createMsaaTargets = mod_types.createMsaaTargets;
 const getMaxMSAASamples = mod_types.getMaxMSAASamples;
@@ -782,6 +786,7 @@ pub fn destroySurface(surface: *VulkanSurface) void {
     if (surface.transfer_pool != null) c.vkDestroyCommandPool(surface.device, surface.transfer_pool, null);
     if (surface.descriptor_pool != null) c.vkDestroyDescriptorPool(surface.device, surface.descriptor_pool, null);
     if (surface.descriptor_set_layout != null) c.vkDestroyDescriptorSetLayout(surface.device, surface.descriptor_set_layout, null);
+    destroyYcbcrCache(surface);
     if (surface.surface != null) {
         c.vkDestroySurfaceKHR(surface.instance, surface.surface, null);
         surface.surface = null;
@@ -1726,6 +1731,193 @@ pub fn querySupportedDMABufFormats(surface: *VulkanSurface, out_buf: []u8) usize
     }
 
     return pos;
+}
+
+pub fn resolveCreateYcbcrConversion(device: c.VkDevice) ?c.PFN_vkCreateSamplerYcbcrConversion {
+    if (c.vkGetDeviceProcAddr(device, "vkCreateSamplerYcbcrConversion")) |p| {
+        return @ptrCast(@alignCast(p));
+    }
+    if (c.vkGetDeviceProcAddr(device, "vkCreateSamplerYcbcrConversionKHR")) |p| {
+        return @ptrCast(@alignCast(p));
+    }
+    return null;
+}
+
+pub fn resolveDestroyYcbcrConversion(device: c.VkDevice) ?c.PFN_vkDestroySamplerYcbcrConversion {
+    if (c.vkGetDeviceProcAddr(device, "vkDestroySamplerYcbcrConversion")) |p| {
+        return @ptrCast(@alignCast(p));
+    }
+    if (c.vkGetDeviceProcAddr(device, "vkDestroySamplerYcbcrConversionKHR")) |p| {
+        return @ptrCast(@alignCast(p));
+    }
+    return null;
+}
+
+/// Returns (or creates and caches on `surface`) the immutable-sampler YCbCr
+/// conversion, sampler, VkDescriptorSetLayout (pImmutableSamplers = &sampler),
+/// and VkPipelineLayout for `key` (VUID-vkUpdateDescriptorSets-pDescriptorWrites-01567).
+pub fn getOrCreateYcbcrEntry(surface: *VulkanSurface, key: YcbcrKey) ?*const YcbcrEntry {
+    for (surface.ycbcr_cache[0..surface.ycbcr_cache_count]) |*entry| {
+        if (entry.key.eql(key)) return entry;
+    }
+
+    if (surface.ycbcr_cache_count >= MAX_YCBCR_CONFIGS) {
+        std.debug.print(
+            "[Z-GRAPHICS] ERROR: getOrCreateYcbcrEntry: cache full ({d}/{d}) for format={d} model={d} range={d}\n",
+            .{ surface.ycbcr_cache_count, MAX_YCBCR_CONFIGS, key.vk_format, key.ycbcr_model, key.ycbcr_range },
+        );
+        return null;
+    }
+
+    const create_ycbcr_fn = resolveCreateYcbcrConversion(surface.device) orelse {
+        std.debug.print("[Z-GRAPHICS] ERROR: getOrCreateYcbcrEntry: vkCreateSamplerYcbcrConversion proc unavailable\n", .{});
+        return null;
+    };
+    const destroy_ycbcr_fn = resolveDestroyYcbcrConversion(surface.device);
+
+    const conv_info = c.VkSamplerYcbcrConversionCreateInfo{
+        .sType = c.VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_CREATE_INFO,
+        .pNext = null,
+        .format = key.vk_format,
+        .ycbcrModel = key.ycbcr_model,
+        .ycbcrRange = key.ycbcr_range,
+        .components = .{
+            .r = c.VK_COMPONENT_SWIZZLE_IDENTITY,
+            .g = c.VK_COMPONENT_SWIZZLE_IDENTITY,
+            .b = c.VK_COMPONENT_SWIZZLE_IDENTITY,
+            .a = c.VK_COMPONENT_SWIZZLE_IDENTITY,
+        },
+        .xChromaOffset = c.VK_CHROMA_LOCATION_COSITED_EVEN,
+        .yChromaOffset = c.VK_CHROMA_LOCATION_COSITED_EVEN,
+        .chromaFilter = 1, // VK_FILTER_LINEAR
+        .forceExplicitReconstruction = 0,
+    };
+
+    var conversion: c.VkSamplerYcbcrConversion = null;
+    const conv_res = create_ycbcr_fn(surface.device, &conv_info, null, &conversion);
+    if (conv_res != c.VK_SUCCESS or conversion == null) {
+        std.debug.print(
+            "[Z-GRAPHICS] ERROR: getOrCreateYcbcrEntry: vkCreateSamplerYcbcrConversion failed result={d} format={d} model={d} range={d}\n",
+            .{ conv_res, key.vk_format, key.ycbcr_model, key.ycbcr_range },
+        );
+        return null;
+    }
+
+    var ycbcr_link = c.VkSamplerYcbcrConversionInfo{
+        .sType = c.VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_INFO,
+        .pNext = null,
+        .conversion = conversion,
+    };
+
+    // Vulkan spec requires CLAMP_TO_EDGE (2), no anisotropy, and normalized coordinates for YCbCr samplers.
+    const sampler_info = std.mem.zeroInit(c.VkSamplerCreateInfo, .{
+        .sType = 31,
+        .pNext = &ycbcr_link,
+        .magFilter = 1,
+        .minFilter = 1,
+        .mipmapMode = 0,
+        .addressModeU = 2,
+        .addressModeV = 2,
+        .addressModeW = 2,
+        .anisotropyEnable = 0,
+        .unnormalizedCoordinates = 0,
+        .compareEnable = 0,
+        .compareOp = 0,
+    });
+    var sampler: c.VkSampler = null;
+    const samp_res = c.vkCreateSampler(surface.device, &sampler_info, null, &sampler);
+    if (samp_res != c.VK_SUCCESS or sampler == null) {
+        std.debug.print("[Z-GRAPHICS] ERROR: getOrCreateYcbcrEntry: vkCreateSampler failed result={d}\n", .{samp_res});
+        if (destroy_ycbcr_fn) |fn_d| fn_d(surface.device, conversion, null);
+        return null;
+    }
+
+    const immutable_samplers = [_]c.VkSampler{sampler};
+    const bindings = [_]c.VkDescriptorSetLayoutBinding{
+        .{
+            .binding = 0,
+            .descriptorType = c.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+            .descriptorCount = 1,
+            .stageFlags = c.VK_SHADER_STAGE_VERTEX_BIT | c.VK_SHADER_STAGE_FRAGMENT_BIT,
+            .pImmutableSamplers = &immutable_samplers,
+        },
+        .{
+            .binding = 1,
+            .descriptorType = c.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+            .descriptorCount = 1,
+            .stageFlags = c.VK_SHADER_STAGE_VERTEX_BIT | c.VK_SHADER_STAGE_FRAGMENT_BIT,
+            .pImmutableSamplers = null,
+        },
+    };
+    const dsl_info = c.VkDescriptorSetLayoutCreateInfo{
+        .sType = c.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .pNext = null,
+        .flags = 0,
+        .bindingCount = bindings.len,
+        .pBindings = @as([*]const c.VkDescriptorSetLayoutBinding, @ptrCast(&bindings)),
+    };
+    var dsl: c.VkDescriptorSetLayout = null;
+    const dsl_res = c.vkCreateDescriptorSetLayout(surface.device, &dsl_info, null, &dsl);
+    if (dsl_res != c.VK_SUCCESS or dsl == null) {
+        std.debug.print("[Z-GRAPHICS] ERROR: getOrCreateYcbcrEntry: vkCreateDescriptorSetLayout failed result={d}\n", .{dsl_res});
+        c.vkDestroySampler(surface.device, sampler, null);
+        if (destroy_ycbcr_fn) |fn_d| fn_d(surface.device, conversion, null);
+        return null;
+    }
+
+    const push_range = c.VkPushConstantRange{
+        .stageFlags = c.VK_SHADER_STAGE_VERTEX_BIT | c.VK_SHADER_STAGE_FRAGMENT_BIT,
+        .offset = 0,
+        .size = @sizeOf(LayerPushConstants),
+    };
+    const pl_info = c.VkPipelineLayoutCreateInfo{
+        .sType = 30,
+        .pNext = null,
+        .flags = 0,
+        .setLayoutCount = 1,
+        .pSetLayouts = @as(?*const anyopaque, @ptrCast(&dsl)),
+        .pushConstantRangeCount = 1,
+        .pPushConstantRanges = @as(?*const anyopaque, @ptrCast(&push_range)),
+    };
+    var pl: c.VkPipelineLayout = null;
+    const pl_res = c.vkCreatePipelineLayout(surface.device, &pl_info, null, &pl);
+    if (pl_res != c.VK_SUCCESS or pl == null) {
+        std.debug.print("[Z-GRAPHICS] ERROR: getOrCreateYcbcrEntry: vkCreatePipelineLayout failed result={d}\n", .{pl_res});
+        c.vkDestroyDescriptorSetLayout(surface.device, dsl, null);
+        c.vkDestroySampler(surface.device, sampler, null);
+        if (destroy_ycbcr_fn) |fn_d| fn_d(surface.device, conversion, null);
+        return null;
+    }
+
+    const idx = surface.ycbcr_cache_count;
+    surface.ycbcr_cache[idx] = .{
+        .key = key,
+        .conversion = conversion,
+        .sampler = sampler,
+        .descriptor_set_layout = dsl,
+        .pipeline_layout = pl,
+    };
+    surface.ycbcr_cache_count += 1;
+    std.debug.print(
+        "[Z-GRAPHICS] Created immutable YCbCr layout slot {d}/{d}: format={d} model={d} range={d}\n",
+        .{ surface.ycbcr_cache_count, MAX_YCBCR_CONFIGS, key.vk_format, key.ycbcr_model, key.ycbcr_range },
+    );
+    return &surface.ycbcr_cache[idx];
+}
+
+pub fn destroyYcbcrCache(surface: *VulkanSurface) void {
+    if (surface.device == null) return;
+    const destroy_ycbcr_fn = resolveDestroyYcbcrConversion(surface.device);
+    for (surface.ycbcr_cache[0..surface.ycbcr_cache_count]) |*entry| {
+        if (entry.pipeline_layout != null) c.vkDestroyPipelineLayout(surface.device, entry.pipeline_layout, null);
+        if (entry.descriptor_set_layout != null) c.vkDestroyDescriptorSetLayout(surface.device, entry.descriptor_set_layout, null);
+        if (entry.sampler != null) c.vkDestroySampler(surface.device, entry.sampler, null);
+        if (entry.conversion != null) {
+            if (destroy_ycbcr_fn) |fn_d| fn_d(surface.device, entry.conversion, null);
+        }
+        entry.* = .{};
+    }
+    surface.ycbcr_cache_count = 0;
 }
 
 test "appendDMABufToken formats comma-separated list with NUL termination and no partial truncation" {

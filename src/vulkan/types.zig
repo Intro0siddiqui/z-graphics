@@ -17,6 +17,34 @@ else
 /// than this, in which case surface creation fails instead of overflowing the
 /// fixed image arrays.
 pub const MAX_SWAPCHAIN_IMAGES = 8;
+pub const MAX_YCBCR_CONFIGS = 8;
+
+pub const YcbcrKey = struct {
+    vk_format: c.VkFormat = 0,
+    ycbcr_model: u32 = 0,
+    ycbcr_range: u32 = 0,
+
+    pub fn eql(self: YcbcrKey, other: YcbcrKey) bool {
+        return self.vk_format == other.vk_format and
+            self.ycbcr_model == other.ycbcr_model and
+            self.ycbcr_range == other.ycbcr_range;
+    }
+};
+
+pub const YcbcrEntry = struct {
+    key: YcbcrKey = .{},
+    conversion: c.VkSamplerYcbcrConversion = null,
+    sampler: c.VkSampler = null,
+    descriptor_set_layout: c.VkDescriptorSetLayout = null,
+    pipeline_layout: c.VkPipelineLayout = null,
+};
+
+pub const YcbcrPipelineVariant = struct {
+    key: YcbcrKey = .{},
+    sig: PipelineSignature = .{},
+    pipeline: c.VkPipeline = null,
+    layout: c.VkPipelineLayout = null,
+};
 
 pub const VulkanSurface = struct {
     instance: c.VkInstance,
@@ -52,6 +80,8 @@ pub const VulkanSurface = struct {
     present_mode: u32 = c.VK_PRESENT_MODE_MAILBOX_KHR, // 1: non-blocking present on hidden Wayland workspaces
     descriptor_pool: c.VkDescriptorPool = null,
     descriptor_set_layout: c.VkDescriptorSetLayout = null,
+    ycbcr_cache: [MAX_YCBCR_CONFIGS]YcbcrEntry = @splat(.{}),
+    ycbcr_cache_count: u32 = 0,
     render_pool: c.VkCommandPool = null,
     render_cmd: c.VkCommandBuffer = null,
     transfer_pool: c.VkCommandPool = null,
@@ -635,6 +665,10 @@ pub const VulkanCommandBuffer = struct {
     surface: *VulkanSurface,
     render_pass_began: bool,
     pipeline_layout: c.VkPipelineLayout = null,
+    active_pipeline: ?*VulkanPipeline = null,
+    active_standard_pipeline: c.VkPipeline = null,
+    active_standard_layout: c.VkPipelineLayout = null,
+    active_ycbcr_key: ?YcbcrKey = null,
     current_layer: LayerState = .{},
     current_descriptor_set: c.VkDescriptorSet = null,
     last_descriptor_set: c.VkDescriptorSet = null,
@@ -695,6 +729,8 @@ pub const VulkanPipeline = struct {
     depth_format: c.VkFormat = 0,
     color_attachment_count: u32 = 1,
     variants: std.ArrayListUnmanaged(PipelineVariant) = .empty,
+    ycbcr_variants: [MAX_YCBCR_CONFIGS]YcbcrPipelineVariant = @splat(.{}),
+    ycbcr_variant_count: u32 = 0,
     blend_enable: u32 = 0,
     src_color_blend_factor: u32 = 0,
     dst_color_blend_factor: u32 = 0,
@@ -791,6 +827,7 @@ pub const VulkanTexture = struct {
     sampler: c.VkSampler,
     descriptor_set: c.VkDescriptorSet,
     ycbcr_conversion: c.VkSamplerYcbcrConversion = null,
+    ycbcr_key: ?YcbcrKey = null,
     format: zgraphics.ZawraGraphicsTextureFormat = .R8G8B8A8_Unorm,
     // Actual VkFormat the image/view were created with. createTexture and
     // createYUVTexture always use R8G8B8A8_UNORM; imported textures carry
