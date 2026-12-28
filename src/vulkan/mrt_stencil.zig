@@ -583,7 +583,7 @@ pub fn createStencilSurface(surface: *VulkanSurface, width: u32, height: u32) ?*
     const test_result = createStencilPipelineWithState(surface, render_pass, sv_module, sf_module, c.VK_COMPARE_OP_EQUAL, c.VK_STENCIL_OP_KEEP, c.VK_STENCIL_OP_KEEP, c.VK_STENCIL_OP_KEEP, 1, 0x00, 0xFF, null) orelse return null;
 
     const sampler_info = std.mem.zeroInit(c.VkSamplerCreateInfo, .{
-        .sType = 35, // VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO
+        .sType = c.VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, // VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO
         .magFilter = 1, // VK_FILTER_LINEAR
         .minFilter = 1, // VK_FILTER_LINEAR
         .addressModeU = 1, // VK_SAMPLER_ADDRESS_MODE_REPEAT

@@ -64,7 +64,7 @@ pub const VulkanSurface = struct {
     swapchain_format: c.VkFormat = c.VK_FORMAT_B8G8R8A8_UNORM,
     swapchain_color_space: u32 = c.VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,
     image_available_semaphore: c.VkFence, // Using VkFence alias for VkSemaphore temporarily as they are both opaque pointers
-    render_finished_semaphore: c.VkFence,
+    render_finished_semaphores: [MAX_SWAPCHAIN_IMAGES]c.VkFence = @splat(null),
     image_count: u32,
     image_index: u32,
     external_memory_enabled: bool,
@@ -74,6 +74,7 @@ pub const VulkanSurface = struct {
     drm_modifier: u64 = c.DRM_FORMAT_MOD_LINEAR,
     format: c.VkFormat = c.VK_FORMAT_R8G8B8A8_UNORM,
     ycbcr_enabled: bool,
+    sample_rate_shading_enabled: bool = false,
     window: ?*anyopaque,
     width: u32,
     height: u32,

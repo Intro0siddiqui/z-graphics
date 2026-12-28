@@ -304,7 +304,7 @@ pub fn submitCommandBuffer(surface: *VulkanSurface, cmd: *VulkanCommandBuffer) v
     // The first use of the acquired swapchain image is now a transfer write.
     const wait_stage: u32 = c.VK_PIPELINE_STAGE_TRANSFER_BIT;
     var wait_semaphore = surface.image_available_semaphore;
-    var signal_semaphore = surface.render_finished_semaphore;
+    var signal_semaphore = surface.render_finished_semaphores[surface.image_index];
     if (surface.swapchain != null) {
         submit_info.waitSemaphoreCount = 1;
         submit_info.pWaitSemaphores = @as(?*const anyopaque, @ptrCast(&wait_semaphore));

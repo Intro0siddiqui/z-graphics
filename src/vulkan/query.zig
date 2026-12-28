@@ -29,7 +29,7 @@ pub fn createTimerQuery(surface: *VulkanSurface) ?*VulkanTimerQuery {
     }
 
     const pool_info = std.mem.zeroInit(c.VkQueryPoolCreateInfo, .{
-        .sType = 42,
+        .sType = c.VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
         .queryType = 0,
         .queryCount = 2,
     });

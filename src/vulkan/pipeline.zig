@@ -158,7 +158,8 @@ fn compileGraphicsPipelineWithLayout(
     };
     const viewport_state = std.mem.zeroInit(c.VkPipelineViewportStateCreateInfo, .{ .sType = 22, .viewportCount = 1, .scissorCount = 1 });
     const rasterizer = std.mem.zeroInit(c.VkPipelineRasterizationStateCreateInfo, .{ .sType = 23, .depthClampEnable = 0, .rasterizerDiscardEnable = 0, .polygonMode = c.VK_POLYGON_MODE_FILL, .lineWidth = 1, .cullMode = c.VK_CULL_MODE_NONE, .frontFace = c.VK_FRONT_FACE_CLOCKWISE, .depthBiasEnable = 0 });
-    const multisampling = std.mem.zeroInit(c.VkPipelineMultisampleStateCreateInfo, .{ .sType = 24, .sampleShadingEnable = if (target_sig.samples > 1) @as(u32, 1) else 0, .minSampleShading = if (target_sig.samples > 1) @as(f32, 0.25) else 0, .rasterizationSamples = target_sig.samples });
+    const enable_sample_shading = surface.sample_rate_shading_enabled and target_sig.samples > 1;
+    const multisampling = std.mem.zeroInit(c.VkPipelineMultisampleStateCreateInfo, .{ .sType = 24, .sampleShadingEnable = if (enable_sample_shading) @as(u32, 1) else 0, .minSampleShading = if (enable_sample_shading) @as(f32, 0.25) else 0, .rasterizationSamples = target_sig.samples });
     var color_blend_attachments: [8]c.VkPipelineColorBlendAttachmentState = undefined;
     const color_blending = buildColorBlendState(pipeline, target_sig.color_attachment_count, &color_blend_attachments);
     const stencil_depth_state = c.VkPipelineDepthStencilStateCreateInfo{
@@ -343,8 +344,8 @@ pub fn createPipeline(surface: *VulkanSurface, desc: *const @import("../lib.zig"
     const viewport_state = std.mem.zeroInit(c.VkPipelineViewportStateCreateInfo, .{ .sType = 22, .viewportCount = 1, .scissorCount = 1 });
     const rasterizer = std.mem.zeroInit(c.VkPipelineRasterizationStateCreateInfo, .{ .sType = 23, .depthClampEnable = 0, .rasterizerDiscardEnable = 0, .polygonMode = c.VK_POLYGON_MODE_FILL, .lineWidth = 1, .cullMode = c.VK_CULL_MODE_NONE, .frontFace = c.VK_FRONT_FACE_CLOCKWISE, .depthBiasEnable = 0 });
     const msaa_rasterization_samples: u32 = surface.msaa_samples;
-    const msaa_sample_shading_enable: u32 = if (surface.msaa_samples > 1) @as(u32, 1) else 0;
-    const msaa_min_sample_shading: f32 = if (surface.msaa_samples > 1) 0.25 else 0;
+    const msaa_sample_shading_enable: u32 = if (surface.sample_rate_shading_enabled and surface.msaa_samples > 1) @as(u32, 1) else 0;
+    const msaa_min_sample_shading: f32 = if (msaa_sample_shading_enable != 0) 0.25 else 0;
     const multisampling = std.mem.zeroInit(c.VkPipelineMultisampleStateCreateInfo, .{ .sType = 24, .sampleShadingEnable = msaa_sample_shading_enable, .minSampleShading = msaa_min_sample_shading, .rasterizationSamples = msaa_rasterization_samples });
     const color_blend_attachment = std.mem.zeroInit(c.VkPipelineColorBlendAttachmentState, .{
         .colorWriteMask = 0xF,
@@ -706,8 +707,8 @@ pub fn createPipelineFromShadersPublic(surface: *VulkanSurface, vert: *VulkanSha
     const viewport_state = std.mem.zeroInit(c.VkPipelineViewportStateCreateInfo, .{ .sType = 22, .viewportCount = 1, .scissorCount = 1 });
     const rasterizer = std.mem.zeroInit(c.VkPipelineRasterizationStateCreateInfo, .{ .sType = 23, .depthClampEnable = 0, .rasterizerDiscardEnable = 0, .polygonMode = c.VK_POLYGON_MODE_FILL, .lineWidth = 1, .cullMode = c.VK_CULL_MODE_NONE, .frontFace = c.VK_FRONT_FACE_CLOCKWISE, .depthBiasEnable = 0 });
     const msaa_rasterization_samples: u32 = surface.msaa_samples;
-    const msaa_sample_shading_enable: u32 = if (surface.msaa_samples > 1) @as(u32, 1) else 0;
-    const msaa_min_sample_shading: f32 = if (surface.msaa_samples > 1) 0.25 else 0;
+    const msaa_sample_shading_enable: u32 = if (surface.sample_rate_shading_enabled and surface.msaa_samples > 1) @as(u32, 1) else 0;
+    const msaa_min_sample_shading: f32 = if (msaa_sample_shading_enable != 0) 0.25 else 0;
     const multisampling = std.mem.zeroInit(c.VkPipelineMultisampleStateCreateInfo, .{ .sType = 24, .sampleShadingEnable = msaa_sample_shading_enable, .minSampleShading = msaa_min_sample_shading, .rasterizationSamples = msaa_rasterization_samples });
     const color_blend_attachment = std.mem.zeroInit(c.VkPipelineColorBlendAttachmentState, .{
         .colorWriteMask = 0xF,
@@ -888,8 +889,8 @@ pub fn createPipelineFromShadersWithLayout(
     const viewport_state = std.mem.zeroInit(c.VkPipelineViewportStateCreateInfo, .{ .sType = 22, .viewportCount = 1, .scissorCount = 1 });
     const rasterizer = std.mem.zeroInit(c.VkPipelineRasterizationStateCreateInfo, .{ .sType = 23, .depthClampEnable = 0, .rasterizerDiscardEnable = 0, .polygonMode = c.VK_POLYGON_MODE_FILL, .lineWidth = 1, .cullMode = c.VK_CULL_MODE_NONE, .frontFace = c.VK_FRONT_FACE_CLOCKWISE, .depthBiasEnable = 0 });
     const msaa_rasterization_samples: u32 = surface.msaa_samples;
-    const msaa_sample_shading_enable: u32 = if (surface.msaa_samples > 1) @as(u32, 1) else 0;
-    const msaa_min_sample_shading: f32 = if (surface.msaa_samples > 1) 0.25 else 0;
+    const msaa_sample_shading_enable: u32 = if (surface.sample_rate_shading_enabled and surface.msaa_samples > 1) @as(u32, 1) else 0;
+    const msaa_min_sample_shading: f32 = if (msaa_sample_shading_enable != 0) 0.25 else 0;
     const multisampling = std.mem.zeroInit(c.VkPipelineMultisampleStateCreateInfo, .{ .sType = 24, .sampleShadingEnable = msaa_sample_shading_enable, .minSampleShading = msaa_min_sample_shading, .rasterizationSamples = msaa_rasterization_samples });
     const color_blend_attachment = std.mem.zeroInit(c.VkPipelineColorBlendAttachmentState, .{
         .colorWriteMask = 0xF,

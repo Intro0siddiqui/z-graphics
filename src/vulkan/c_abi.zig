@@ -364,6 +364,7 @@ pub const VK_FORMAT_FEATURE_COSITED_CHROMA_SAMPLES_BIT: u32 = 0x00800000;
     };
 
     pub extern "vulkan" fn vkGetPhysicalDeviceProperties(physicalDevice: VkPhysicalDevice, pProperties: *VkPhysicalDeviceProperties) callconv(.c) void;
+    pub extern "vulkan" fn vkGetPhysicalDeviceFeatures(physicalDevice: VkPhysicalDevice, pFeatures: *VkPhysicalDeviceFeatures) callconv(.c) void;
 
     pub const VkMemoryRequirements = extern struct {
         size: u64,
@@ -849,7 +850,7 @@ pub const VkPhysicalDeviceImageDrmFormatModifierInfoEXT = extern struct {
     pub extern "vulkan" fn vkCmdPipelineBarrier(commandBuffer: VkCommandBuffer, srcStageMask: u32, dstStageMask: u32, dependencyFlags: u32, memoryBarrierCount: u32, pMemoryBarriers: ?[*]const VkMemoryBarrier, bufferMemoryBarrierCount: u32, pBufferMemoryBarriers: ?[*]const VkBufferMemoryBarrier, imageMemoryBarrierCount: u32, pImageMemoryBarriers: ?[*]const VkImageMemoryBarrier) callconv(.c) void;
 
     pub const VkMemoryBarrier = extern struct {
-        sType: VkStructureType = 43,
+        sType: VkStructureType = 46,
         pNext: ?*const anyopaque = null,
         srcAccessMask: u32,
         dstAccessMask: u32,
@@ -1008,7 +1009,7 @@ pub const VkPhysicalDeviceImageDrmFormatModifierInfoEXT = extern struct {
     pub extern "vulkan" fn vkGetSwapchainImagesKHR(device: VkDevice, swapchain: VkSwapchainKHR, pSwapchainImageCount: *u32, pSwapchainImages: ?[*]VkImage) callconv(.c) VkResult;
     pub extern "vulkan" fn vkAcquireNextImageKHR(device: VkDevice, swapchain: VkSwapchainKHR, timeout: u64, semaphore: VkFence, fence: VkFence, pImageIndex: *u32) callconv(.c) VkResult;
 
-    pub const VK_ACCESS_TRANSFER_READ_BIT = 8192;
+    pub const VK_ACCESS_TRANSFER_READ_BIT = 2048; // 0x800 (8192 was VK_ACCESS_HOST_READ_BIT)
     pub const VK_ACCESS_TRANSFER_WRITE_BIT = 4096;
     pub const VK_ACCESS_SHADER_READ_BIT = 32;
     pub const VK_PIPELINE_STAGE_TRANSFER_BIT = 4096;
@@ -1173,15 +1174,18 @@ pub const VkPhysicalDeviceImageDrmFormatModifierInfoEXT = extern struct {
     pub const VK_FORMAT_D24_UNORM_S8_UINT = 129;
     pub const VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT = 0x10;
     pub const VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL = 3;
-    pub const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES2 = 1000087001;
+    pub const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES2 = 1000059001;
     pub const VK_PIPELINE_BIND_POINT_GRAPHICS = 0;
-    pub const VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO = 34;
-    pub const VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE = 37;
+    pub const VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO = 12;
+    pub const VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE = 6;
     pub const VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO = 38;
     pub const VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO = 39;
     pub const VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO = 40;
     pub const VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO = 43;
-    pub const VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO = 50;
+    pub const VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO = 37;
+    pub const VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO = 31;
+    pub const VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT: u32 = 0x1;
+    pub const VK_FORMAT_R32G32B32A32_SFLOAT = 109;
     pub const VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR = 1000074002;
     pub const VK_COMMAND_BUFFER_LEVEL_PRIMARY = 0;
     pub const VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO = 42;
@@ -1338,7 +1342,7 @@ pub const VkPhysicalDeviceImageDrmFormatModifierInfoEXT = extern struct {
     pub const VK_PIPELINE_BIND_POINT_COMPUTE = 1;
     pub const VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO = 29;
     pub const VK_ACCESS_SHADER_WRITE_BIT = 0x40;
-    pub const VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT = 0x200;
+    pub const VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT = 0x800;
 
     pub const VkComputePipelineCreateInfo = extern struct {
         sType: VkStructureType = 29,
@@ -1376,12 +1380,12 @@ pub const VkPhysicalDeviceImageDrmFormatModifierInfoEXT = extern struct {
     pub const VK_PIPELINE_STAGE_TIMESTAMP_BIT = 0x10000;
     pub const VK_QUERY_RESULT_64_BIT = 0x1;
     pub const VK_QUERY_RESULT_WAIT_BIT = 0x2;
-    pub const VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO = 42;
+    pub const VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO = 11;
 
     pub const VkQueryPool = ?*anyopaque;
 
     pub const VkQueryPoolCreateInfo = extern struct {
-        sType: VkStructureType = 42,
+        sType: VkStructureType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
         pNext: ?*const anyopaque = null,
         flags: u32 = 0,
         queryType: u32,

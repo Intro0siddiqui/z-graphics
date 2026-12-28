@@ -260,7 +260,11 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
             .pQueuePriorities = &queue_priority,
         });
 
-        const device_features = std.mem.zeroInit(c.VkPhysicalDeviceFeatures, .{});
+        var supported_features = std.mem.zeroInit(c.VkPhysicalDeviceFeatures, .{});
+        c.vkGetPhysicalDeviceFeatures(physical_device, &supported_features);
+        var device_features = std.mem.zeroInit(c.VkPhysicalDeviceFeatures, .{});
+        const sample_rate_shading_enabled = supported_features.sampleRateShading != 0;
+        if (sample_rate_shading_enabled) device_features.sampleRateShading = 1;
         var ycbcr_features = c.VkPhysicalDeviceSamplerYcbcrConversionFeatures{
             .samplerYcbcrConversion = 1,
         };
@@ -603,7 +607,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
         };
         const pool_info = std.mem.zeroInit(c.VkDescriptorPoolCreateInfo, .{
             .sType = 33, // VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO
-            .flags = 0x2, // VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT
+            .flags = c.VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT, // 0x1 (0x2 was UPDATE_AFTER_BIND_BIT)
             .maxSets = 100,
             .poolSizeCount = pool_sizes.len,
             .pPoolSizes = &pool_sizes,
@@ -641,7 +645,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
         var swapchain_images: [MAX_SWAPCHAIN_IMAGES]c.VkImage = @splat(null);
         var image_count: u32 = 0;
         var image_available_semaphore: c.VkSemaphore = null;
-        var render_finished_semaphore: c.VkSemaphore = null;
+        var render_finished_semaphores: [MAX_SWAPCHAIN_IMAGES]c.VkSemaphore = @splat(null);
 
         if (swapchain != null) {
             _ = c.vkGetSwapchainImagesKHR(device, swapchain, &image_count, null);
@@ -655,13 +659,19 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
             // or framebuffers are needed for them.
             const sema_info = std.mem.zeroInit(c.VkSemaphoreCreateInfo, .{ .sType = 9 });
             const avail_res = c.vkCreateSemaphore(device, &sema_info, null, &image_available_semaphore);
-            const finish_res = if (avail_res == c.VK_SUCCESS)
-                c.vkCreateSemaphore(device, &sema_info, null, &render_finished_semaphore)
-            else
-                avail_res;
+            var finish_res: c.VkResult = avail_res;
+            if (avail_res == c.VK_SUCCESS) {
+                var si: u32 = 0;
+                while (si < image_count) : (si += 1) {
+                    finish_res = c.vkCreateSemaphore(device, &sema_info, null, &render_finished_semaphores[si]);
+                    if (finish_res != c.VK_SUCCESS) break;
+                }
+            }
             if (avail_res != c.VK_SUCCESS or finish_res != c.VK_SUCCESS) {
                 std.debug.print("[Z-GRAPHICS] createSurface: vkCreateSemaphore failed (avail={d}, finish={d})\n", .{ avail_res, finish_res });
-                if (render_finished_semaphore != null) c.vkDestroySemaphore(device, render_finished_semaphore, null);
+                for (render_finished_semaphores) |sem| {
+                    if (sem != null) c.vkDestroySemaphore(device, sem, null);
+                }
                 if (image_available_semaphore != null) c.vkDestroySemaphore(device, image_available_semaphore, null);
                 if (render_pool != null) c.vkDestroyCommandPool(device, render_pool, null);
                 if (transfer_pool != null) c.vkDestroyCommandPool(device, transfer_pool, null);
@@ -713,7 +723,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
             .swapchain_format = swapchain_format,
             .swapchain_color_space = swapchain_color_space,
             .image_available_semaphore = @ptrCast(image_available_semaphore),
-            .render_finished_semaphore = @ptrCast(render_finished_semaphore),
+            .render_finished_semaphores = @ptrCast(render_finished_semaphores),
             .image_count = image_count,
             .image_index = 0,
             .external_memory_enabled = external_memory_enabled,
@@ -723,6 +733,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
             .drm_modifier = drm_modifier,
             .format = c.VK_FORMAT_R8G8B8A8_UNORM,
             .ycbcr_enabled = ycbcr_enabled,
+            .sample_rate_shading_enabled = sample_rate_shading_enabled,
             .window = window,
             .width = surface_width,
             .height = surface_height,
@@ -756,19 +767,25 @@ pub fn destroySurface(surface: *VulkanSurface) void {
     if (surface.device != null) _ = c.vkDeviceWaitIdle(surface.device);
     if (surface.swapchain != null) {
         if (surface.image_available_semaphore != null) c.vkDestroySemaphore(surface.device, @ptrCast(surface.image_available_semaphore), null);
-        if (surface.render_finished_semaphore != null) c.vkDestroySemaphore(surface.device, @ptrCast(surface.render_finished_semaphore), null);
+        for (&surface.render_finished_semaphores) |*sem| {
+            if (sem.* != null) {
+                c.vkDestroySemaphore(surface.device, @ptrCast(sem.*), null);
+                sem.* = null;
+            }
+        }
         c.vkDestroySwapchainKHR(surface.device, surface.swapchain, null);
         surface.swapchain = null;
         surface.image_available_semaphore = null;
-        surface.render_finished_semaphore = null;
     } else {
         if (surface.image_available_semaphore != null) {
             c.vkDestroySemaphore(surface.device, @ptrCast(surface.image_available_semaphore), null);
             surface.image_available_semaphore = null;
         }
-        if (surface.render_finished_semaphore != null) {
-            c.vkDestroySemaphore(surface.device, @ptrCast(surface.render_finished_semaphore), null);
-            surface.render_finished_semaphore = null;
+        for (&surface.render_finished_semaphores) |*sem| {
+            if (sem.* != null) {
+                c.vkDestroySemaphore(surface.device, @ptrCast(sem.*), null);
+                sem.* = null;
+            }
         }
     }
     if (surface.msaa_depth_view != null) c.vkDestroyImageView(surface.device, surface.msaa_depth_view, null);
@@ -820,9 +837,11 @@ pub fn detachNativeWindow(surface: *VulkanSurface) void {
             c.vkDestroySemaphore(surface.device, @ptrCast(surface.image_available_semaphore), null);
             surface.image_available_semaphore = null;
         }
-        if (surface.render_finished_semaphore != null) {
-            c.vkDestroySemaphore(surface.device, @ptrCast(surface.render_finished_semaphore), null);
-            surface.render_finished_semaphore = null;
+        for (&surface.render_finished_semaphores) |*sem| {
+            if (sem.* != null) {
+                c.vkDestroySemaphore(surface.device, @ptrCast(sem.*), null);
+                sem.* = null;
+            }
         }
         if (surface.swapchain != null) {
             c.vkDestroySwapchainKHR(surface.device, surface.swapchain, null);
@@ -831,7 +850,7 @@ pub fn detachNativeWindow(surface: *VulkanSurface) void {
     } else {
         surface.framebuffer = null;
         surface.image_available_semaphore = null;
-        surface.render_finished_semaphore = null;
+        surface.render_finished_semaphores = @splat(null);
         surface.swapchain = null;
     }
     surface.swapchain_images = @splat(null);
@@ -947,15 +966,21 @@ pub fn replaceNativeWindow(surface: *VulkanSurface, new_window: ?*anyopaque, wid
 
     const sema_info = std.mem.zeroInit(c.VkSemaphoreCreateInfo, .{ .sType = 9 });
     var avail_sema: c.VkSemaphore = null;
-    var finish_sema: c.VkSemaphore = null;
+    var finish_semas: [MAX_SWAPCHAIN_IMAGES]c.VkSemaphore = @splat(null);
     const avail_res = c.vkCreateSemaphore(surface.device, &sema_info, null, &avail_sema);
-    const finish_res = if (avail_res == c.VK_SUCCESS)
-        c.vkCreateSemaphore(surface.device, &sema_info, null, &finish_sema)
-    else
-        avail_res;
+    var finish_res: c.VkResult = avail_res;
+    if (avail_res == c.VK_SUCCESS) {
+        var si: u32 = 0;
+        while (si < image_count) : (si += 1) {
+            finish_res = c.vkCreateSemaphore(surface.device, &sema_info, null, &finish_semas[si]);
+            if (finish_res != c.VK_SUCCESS) break;
+        }
+    }
     if (avail_res != c.VK_SUCCESS or finish_res != c.VK_SUCCESS) {
         std.debug.print("[Z-GRAPHICS] replaceNativeWindow: vkCreateSemaphore failed (avail={d}, finish={d})\n", .{ avail_res, finish_res });
-        if (finish_sema != null) c.vkDestroySemaphore(surface.device, finish_sema, null);
+        for (finish_semas) |sem| {
+            if (sem != null) c.vkDestroySemaphore(surface.device, sem, null);
+        }
         if (avail_sema != null) c.vkDestroySemaphore(surface.device, avail_sema, null);
         c.vkDestroySwapchainKHR(surface.device, new_swapchain, null);
         c.vkDestroySurfaceKHR(surface.instance, new_surface, null);
@@ -979,7 +1004,7 @@ pub fn replaceNativeWindow(surface: *VulkanSurface, new_window: ?*anyopaque, wid
             &drm_modifier_enabled,
         ) orelse {
             std.debug.print("[Z-GRAPHICS] replaceNativeWindow: failed to recreate offscreen image\n", .{});
-            c.vkDestroySemaphore(surface.device, finish_sema, null);
+            for (finish_semas) |sem| { if (sem != null) c.vkDestroySemaphore(surface.device, sem, null); }
             c.vkDestroySemaphore(surface.device, avail_sema, null);
             c.vkDestroySwapchainKHR(surface.device, new_swapchain, null);
             c.vkDestroySurfaceKHR(surface.instance, new_surface, null);
@@ -997,7 +1022,7 @@ pub fn replaceNativeWindow(surface: *VulkanSurface, new_window: ?*anyopaque, wid
                 if (fallback_rp == null) {
                     var discarded = new_offscreen;
                     destroyOffscreenImage(surface.device, &discarded);
-                    c.vkDestroySemaphore(surface.device, finish_sema, null);
+                    for (finish_semas) |sem| { if (sem != null) c.vkDestroySemaphore(surface.device, sem, null); }
                     c.vkDestroySemaphore(surface.device, avail_sema, null);
                     c.vkDestroySwapchainKHR(surface.device, new_swapchain, null);
                     c.vkDestroySurfaceKHR(surface.instance, new_surface, null);
@@ -1024,7 +1049,7 @@ pub fn replaceNativeWindow(surface: *VulkanSurface, new_window: ?*anyopaque, wid
             }
             var discarded = new_offscreen;
             destroyOffscreenImage(surface.device, &discarded);
-            c.vkDestroySemaphore(surface.device, finish_sema, null);
+            for (finish_semas) |sem| { if (sem != null) c.vkDestroySemaphore(surface.device, sem, null); }
             c.vkDestroySemaphore(surface.device, avail_sema, null);
             c.vkDestroySwapchainKHR(surface.device, new_swapchain, null);
             c.vkDestroySurfaceKHR(surface.instance, new_surface, null);
@@ -1072,7 +1097,7 @@ pub fn replaceNativeWindow(surface: *VulkanSurface, new_window: ?*anyopaque, wid
         );
         if (new_fb == null) {
             std.debug.print("[Z-GRAPHICS] replaceNativeWindow: failed to recreate framebuffer\n", .{});
-            c.vkDestroySemaphore(surface.device, finish_sema, null);
+            for (finish_semas) |sem| { if (sem != null) c.vkDestroySemaphore(surface.device, sem, null); }
             c.vkDestroySemaphore(surface.device, avail_sema, null);
             c.vkDestroySwapchainKHR(surface.device, new_swapchain, null);
             c.vkDestroySurfaceKHR(surface.instance, new_surface, null);
@@ -1087,7 +1112,7 @@ pub fn replaceNativeWindow(surface: *VulkanSurface, new_window: ?*anyopaque, wid
     surface.swapchain_format = format_choice.format;
     surface.swapchain_color_space = format_choice.color_space;
     surface.image_available_semaphore = @ptrCast(avail_sema);
-    surface.render_finished_semaphore = @ptrCast(finish_sema);
+    surface.render_finished_semaphores = @ptrCast(finish_semas);
     surface.image_count = image_count;
     surface.image_index = 0;
     surface.window = w;
@@ -1101,7 +1126,7 @@ pub fn replaceNativeWindow(surface: *VulkanSurface, new_window: ?*anyopaque, wid
 pub fn swapBuffers(surface: *VulkanSurface) void {
     if (builtin.os.tag != .linux) return;
     if (surface.swapchain != null) {
-        const wait_semaphore = surface.render_finished_semaphore;
+        const wait_semaphore = surface.render_finished_semaphores[surface.image_index];
         var present_info = std.mem.zeroInit(c.VkPresentInfoKHR, .{
             .sType = c.VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
             .swapchainCount = 1,
@@ -1204,6 +1229,19 @@ pub fn recreateSwapchain(surface: *VulkanSurface, new_width: u32, new_height: u3
         new_image_count = MAX_SWAPCHAIN_IMAGES;
     }
     _ = c.vkGetSwapchainImagesKHR(surface.device, new_swapchain, &new_image_count, @ptrCast(&surface.swapchain_images));
+    const sema_info = std.mem.zeroInit(c.VkSemaphoreCreateInfo, .{ .sType = 9 });
+    var si: u32 = 0;
+    while (si < new_image_count) : (si += 1) {
+        if (surface.render_finished_semaphores[si] == null) {
+            var new_sem: c.VkSemaphore = null;
+            const sres = c.vkCreateSemaphore(surface.device, &sema_info, null, &new_sem);
+            if (sres != c.VK_SUCCESS) {
+                std.debug.print("[Z-GRAPHICS] ERROR: recreateSwapchain: vkCreateSemaphore failed for image {d} result={d}\n", .{ si, sres });
+                return false;
+            }
+            surface.render_finished_semaphores[si] = @ptrCast(new_sem);
+        }
+    }
     surface.image_count = new_image_count;
     surface.image_index = 0;
 

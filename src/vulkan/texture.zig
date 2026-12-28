@@ -511,7 +511,7 @@ pub fn createTexture(surface: *VulkanSurface, desc: *const zgraphics.ZawraGraphi
     }
 
     const sampler_info = std.mem.zeroInit(c.VkSamplerCreateInfo, .{
-        .sType = 35, // VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO
+        .sType = c.VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, // VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO
         .magFilter = 1, // VK_FILTER_LINEAR
         .minFilter = 1, // VK_FILTER_LINEAR
         .addressModeU = 1, // VK_SAMPLER_ADDRESS_MODE_REPEAT
@@ -642,7 +642,7 @@ pub fn finishImportedTexture(
     }
 
     const sampler_info = std.mem.zeroInit(c.VkSamplerCreateInfo, .{
-        .sType = 35,
+        .sType = c.VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
         .magFilter = 1,
         .addressModeU = 1,
         .addressModeV = 1,
