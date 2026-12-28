@@ -1701,7 +1701,7 @@ pub fn querySupportedDMABufFormats(surface: *VulkanSurface, out_buf: []u8) usize
             matched_for_spec += 1;
             any_supported[spec_idx] = true;
             for (spec.fourccs) |fourcc| {
-                const tok = std.fmt.bufPrint(&tok_buf, "{s}:0x{x}", .{ fourcc, mp.drmFormatModifier }) catch |err| {
+                const tok = std.fmt.bufPrint(&tok_buf, "{s}:0x{x:0>16}", .{ fourcc, mp.drmFormatModifier }) catch |err| {
                     std.debug.print("[Z-GRAPHICS] querySupportedDMABufFormats: failed formatting {s}:0x{x}: {}\n", .{ fourcc, mp.drmFormatModifier, err });
                     continue;
                 };
