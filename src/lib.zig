@@ -800,6 +800,9 @@ pub export fn ZG_QuerySupportedDMABufFormats(
     out_buf: ?[*]u8,
     buf_cap: usize,
 ) callconv(.c) usize {
+    if (out_buf != null and buf_cap > 0) {
+        out_buf.?[0] = 0;
+    }
     if (handle == null or out_buf == null or buf_cap == 0) return 0;
     if (builtin.os.tag == .linux) {
         return vulkan.querySupportedDMABufFormats(

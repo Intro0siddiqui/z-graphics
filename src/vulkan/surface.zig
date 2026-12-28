@@ -1586,11 +1586,16 @@ pub fn querySupportedDMABufFormats(surface: *VulkanSurface, out_buf: []u8) usize
     if (out_buf.len == 0) return 0;
     out_buf[0] = 0;
 
-    if (!surface.dmabuf_enabled or !surface.drm_modifier_enabled) return 0;
+    if (!surface.dmabuf_enabled or !surface.drm_modifier_enabled) {
+        std.debug.print("[Z-GRAPHICS] querySupportedDMABufFormats: unavailable (dmabuf_enabled={} drm_modifier_enabled={})\n", .{ surface.dmabuf_enabled, surface.drm_modifier_enabled });
+        return 0;
+    }
 
     const raw_fn = c.vkGetInstanceProcAddr(surface.instance, "vkGetPhysicalDeviceFormatProperties2") orelse
-        c.vkGetInstanceProcAddr(surface.instance, "vkGetPhysicalDeviceFormatProperties2KHR") orelse
+        c.vkGetInstanceProcAddr(surface.instance, "vkGetPhysicalDeviceFormatProperties2KHR") orelse {
+        std.debug.print("[Z-GRAPHICS] querySupportedDMABufFormats: vkGetPhysicalDeviceFormatProperties2 unavailable\n", .{});
         return 0;
+    };
     const getFormatProps2: c.PFN_vkGetPhysicalDeviceFormatProperties2 = @ptrCast(@alignCast(raw_fn));
 
     const ProbeSpec = struct {
@@ -1639,12 +1644,16 @@ pub fn querySupportedDMABufFormats(surface: *VulkanSurface, out_buf: []u8) usize
         getFormatProps2(surface.physical_device, spec.vk_format, &fmt_props);
 
         if (mod_list.drmFormatModifierCount == 0) continue;
+        if (mod_list.drmFormatModifierCount > mod_stack.len) {
+            std.debug.print("[Z-GRAPHICS] querySupportedDMABufFormats: driver reported {d} modifiers for format {d}, truncating to {d}\n", .{ mod_list.drmFormatModifierCount, spec.vk_format, mod_stack.len });
+        }
         const count: usize = @min(@as(usize, mod_list.drmFormatModifierCount), mod_stack.len);
         mod_list.drmFormatModifierCount = @intCast(count);
         mod_list.pDrmFormatModifierProperties = &mod_stack;
         getFormatProps2(surface.physical_device, spec.vk_format, &fmt_props);
+        const actual_count: usize = @min(@as(usize, mod_list.drmFormatModifierCount), count);
 
-        for (mod_stack[0..count]) |mp| {
+        for (mod_stack[0..actual_count]) |mp| {
             if (mp.drmFormatModifier == c.DRM_FORMAT_MOD_INVALID) continue;
             if (mp.drmFormatModifierPlaneCount != spec.required_planes) continue;
             if ((mp.drmFormatModifierTilingFeatures & c.VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) == 0) continue;
@@ -1654,8 +1663,13 @@ pub fn querySupportedDMABufFormats(surface: *VulkanSurface, out_buf: []u8) usize
             }
             any_supported[spec_idx] = true;
             for (spec.fourccs) |fourcc| {
-                const tok = std.fmt.bufPrint(&tok_buf, "{s}:0x{x}", .{ fourcc, mp.drmFormatModifier }) catch continue;
-                _ = appendDMABufToken(out_buf, &pos, tok);
+                const tok = std.fmt.bufPrint(&tok_buf, "{s}:0x{x}", .{ fourcc, mp.drmFormatModifier }) catch |err| {
+                    std.debug.print("[Z-GRAPHICS] querySupportedDMABufFormats: failed formatting {s}:0x{x}: {}\n", .{ fourcc, mp.drmFormatModifier, err });
+                    continue;
+                };
+                if (!appendDMABufToken(out_buf, &pos, tok)) {
+                    std.debug.print("[Z-GRAPHICS] querySupportedDMABufFormats: out_buf full (cap={d}), dropping token '{s}'\n", .{ out_buf.len, tok });
+                }
             }
         }
     }
