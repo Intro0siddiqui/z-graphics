@@ -723,7 +723,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
             .swapchain_format = swapchain_format,
             .swapchain_color_space = swapchain_color_space,
             .image_available_semaphore = @ptrCast(image_available_semaphore),
-            .render_finished_semaphores = @ptrCast(render_finished_semaphores),
+            .render_finished_semaphores = render_finished_semaphores,
             .image_count = image_count,
             .image_index = 0,
             .external_memory_enabled = external_memory_enabled,
@@ -1112,7 +1112,7 @@ pub fn replaceNativeWindow(surface: *VulkanSurface, new_window: ?*anyopaque, wid
     surface.swapchain_format = format_choice.format;
     surface.swapchain_color_space = format_choice.color_space;
     surface.image_available_semaphore = @ptrCast(avail_sema);
-    surface.render_finished_semaphores = @ptrCast(finish_semas);
+    surface.render_finished_semaphores = finish_semas;
     surface.image_count = image_count;
     surface.image_index = 0;
     surface.window = w;
