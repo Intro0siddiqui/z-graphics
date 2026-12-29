@@ -320,12 +320,13 @@ pub fn submitCommandBuffer(surface: *VulkanSurface, cmd: *VulkanCommandBuffer) v
     }
     const submit_res = c.vkQueueSubmit(surface.graphics_queue, 1, @as([*]const c.VkSubmitInfo, @ptrCast(&submit_info)), surface.fence);
     if (submit_res != c.VK_SUCCESS) {
+        std.debug.print("[Z-GRAPHICS] submitCommandBuffer: vkQueueSubmit failed result={d}\n", .{submit_res});
         if (surface.swapchain != null) consumeAcquireSemaphore(surface);
         return;
     }
-    const wait_res = c.vkWaitForFences(surface.device, 1, @as([*]const c.VkFence, @ptrCast(&surface.fence)), c.VK_TRUE, std.math.maxInt(u64));
-    if (wait_res != c.VK_SUCCESS) {
-    }
+    // Wait lazily in waitFenceIfPending() before reusing the command pool,
+    // buffers, textures, or fence so vkQueuePresentKHR and CPU event work
+    // overlap with GPU execution.
 }
 
 pub fn cmdBindTexture(cmd: *VulkanCommandBuffer, texture: *VulkanTexture, binding: u32) void {

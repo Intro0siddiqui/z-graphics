@@ -181,6 +181,7 @@ pub fn waitFenceIfPending(surface: *VulkanSurface) void {
 pub fn submitAndWait(surface: *VulkanSurface, cmd: c.VkCommandBuffer) bool {
     if (surface.device == null or surface.graphics_queue == null or surface.fence == null) return false;
 
+    waitFenceIfPending(surface);
     _ = c.vkResetFences(surface.device, 1, @as([*]const c.VkFence, @ptrCast(&surface.fence)));
 
     const submit_info = std.mem.zeroInit(c.VkSubmitInfo, .{
