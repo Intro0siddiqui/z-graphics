@@ -88,3 +88,23 @@ pub fn requestImeVisibility(window: ?*anyopaque, visible: bool) void {
     _ = window;
     _ = visible;
 }
+
+pub fn requestFrameCallback(window: ?*anyopaque) bool {
+    _ = window;
+    return false;
+}
+
+pub fn hasFrameCallbackPending(window: ?*anyopaque) bool {
+    _ = window;
+    return false;
+}
+
+pub fn consumeFrameReady(window: ?*anyopaque) bool {
+    _ = window;
+    return true;
+}
+
+pub fn isWindowSuspended(window: ?*anyopaque) bool {
+    _ = window;
+    return false;
+}

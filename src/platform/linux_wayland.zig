@@ -133,6 +133,10 @@ pub const WaylandWindowState = struct {
     repeat_next_ms: i64 = 0,
     resized: bool = false,
     should_close: bool = false,
+    frame_callback: ?*wl.wl_callback = null,
+    frame_ready: bool = false,
+    activated: bool = true,
+    suspended: bool = false,
     outputs: [8]OutputEntry = .{ .{}, .{}, .{}, .{}, .{}, .{}, .{}, .{} },
     current_output: ?*wl.wl_output = null,
     scale_factor: f32 = 1.0,
@@ -158,6 +162,22 @@ pub const WaylandWindowState = struct {
 
     pub fn getWlCompositor(self: *const WaylandWindowState) ?*wl.wl_compositor {
         return self.compositor;
+    }
+
+    pub fn requestFrameCallback(self: *WaylandWindowState) bool {
+        return @import("linux_wayland.zig").requestFrameCallback(self);
+    }
+
+    pub fn hasFrameCallbackPending(self: *const WaylandWindowState) bool {
+        return @import("linux_wayland.zig").hasFrameCallbackPending(self);
+    }
+
+    pub fn consumeFrameReady(self: *WaylandWindowState) bool {
+        return @import("linux_wayland.zig").consumeFrameReady(self);
+    }
+
+    pub fn isWindowSuspended(self: *const WaylandWindowState) bool {
+        return @import("linux_wayland.zig").isWindowSuspended(self);
     }
 };
 
@@ -677,7 +697,7 @@ fn registry_global(data: ?*anyopaque, reg: ?*wl.wl_registry, name: u32, interfac
     } else if (std.mem.eql(u8, iface, "wl_subcompositor")) {
         state.subcompositor = @ptrCast(wl.wl_registry_bind(reg, name, &wl.wl_subcompositor_interface, 1));
     } else if (std.mem.eql(u8, iface, "xdg_wm_base")) {
-        state.wm_base = @ptrCast(wl.wl_registry_bind(reg, name, &wl.xdg_wm_base_interface, 1));
+        state.wm_base = @ptrCast(wl.wl_registry_bind(reg, name, &wl.xdg_wm_base_interface, @min(version, 6)));
     } else if (std.mem.eql(u8, iface, "wl_seat")) {
         state.seat = @ptrCast(wl.wl_registry_bind(reg, name, &wl.wl_seat_interface, @min(version, 9)));
         if (state.seat) |seat| {
@@ -745,7 +765,6 @@ const xdg_surface_listener = wl.xdg_surface_listener{
 
 fn xdg_toplevel_configure(data: ?*anyopaque, toplevel: ?*wl.xdg_toplevel, width: i32, height: i32, states: ?*wl.wl_array) callconv(.c) void {
     _ = toplevel;
-    _ = states;
     if (data == null) return;
     const state: *WaylandWindowState = @ptrCast(@alignCast(data.?));
     if (width > 0 and height > 0) {
@@ -757,6 +776,20 @@ fn xdg_toplevel_configure(data: ?*anyopaque, toplevel: ?*wl.xdg_toplevel, width:
             state.resized = true;
         }
     }
+    var activated = false;
+    var suspended = false;
+    if (states) |arr| {
+        if (arr.size >= @sizeOf(u32) and arr.data != null) {
+            const count = arr.size / @sizeOf(u32);
+            const values: [*]const u32 = @ptrCast(@alignCast(arr.data));
+            for (values[0..count]) |val| {
+                if (val == 4) activated = true; // XDG_TOPLEVEL_STATE_ACTIVATED
+                if (val == 9) suspended = true; // XDG_TOPLEVEL_STATE_SUSPENDED
+            }
+        }
+    }
+    state.activated = activated;
+    state.suspended = suspended;
 }
 
 fn xdg_toplevel_close(data: ?*anyopaque, toplevel: ?*wl.xdg_toplevel) callconv(.c) void {
@@ -766,9 +799,45 @@ fn xdg_toplevel_close(data: ?*anyopaque, toplevel: ?*wl.xdg_toplevel) callconv(.
     state.should_close = true;
 }
 
-const xdg_toplevel_listener = wl.xdg_toplevel_listener{
-    .configure = xdg_toplevel_configure,
-    .close = xdg_toplevel_close,
+fn xdg_toplevel_configure_bounds(data: ?*anyopaque, toplevel: ?*wl.xdg_toplevel, width: i32, height: i32) callconv(.c) void {
+    _ = data;
+    _ = toplevel;
+    _ = width;
+    _ = height;
+}
+
+fn xdg_toplevel_wm_capabilities(data: ?*anyopaque, toplevel: ?*wl.xdg_toplevel, capabilities: ?*wl.wl_array) callconv(.c) void {
+    _ = data;
+    _ = toplevel;
+    _ = capabilities;
+}
+
+fn makeXdgToplevelListener() wl.xdg_toplevel_listener {
+    var l: wl.xdg_toplevel_listener = undefined;
+    l.configure = xdg_toplevel_configure;
+    l.close = xdg_toplevel_close;
+    if (@hasField(wl.xdg_toplevel_listener, "configure_bounds")) l.configure_bounds = xdg_toplevel_configure_bounds;
+    if (@hasField(wl.xdg_toplevel_listener, "wm_capabilities")) l.wm_capabilities = xdg_toplevel_wm_capabilities;
+    return l;
+}
+
+const xdg_toplevel_listener = makeXdgToplevelListener();
+
+fn frame_callback_done(data: ?*anyopaque, callback: ?*wl.wl_callback, callback_data: u32) callconv(.c) void {
+    _ = callback_data;
+    if (callback) |cb| {
+        wl.wl_callback_destroy(cb);
+    }
+    if (data == null) return;
+    const state: *WaylandWindowState = @ptrCast(@alignCast(data.?));
+    if (state.frame_callback == callback) {
+        state.frame_callback = null;
+    }
+    state.frame_ready = true;
+}
+
+const frame_callback_listener = wl.wl_callback_listener{
+    .done = frame_callback_done,
 };
 
 extern "c" fn getenv(name: [*:0]const u8) callconv(.c) ?[*:0]const u8;
@@ -935,6 +1004,10 @@ pub fn destroyWindow(state: *WaylandWindowState) void {
     if (state.pointer) |p| wl.wl_pointer_release(p);
     if (state.keyboard) |k| wl.wl_keyboard_release(k);
     if (state.seat) |s| wl.wl_seat_release(s);
+    if (state.frame_callback) |cb| {
+        wl.wl_callback_destroy(cb);
+        state.frame_callback = null;
+    }
     wl.xdg_toplevel_destroy(state.toplevel);
     wl.xdg_surface_destroy(state.xdg_surface);
     wl.wl_surface_destroy(state.surface);
@@ -1020,6 +1093,44 @@ pub fn checkResize(state: *WaylandWindowState, out_w: *u32, out_h: *u32) bool {
 
 pub fn shouldClose(state: *const WaylandWindowState) bool {
     return state.should_close;
+}
+
+pub fn requestFrameCallback(state: *WaylandWindowState) bool {
+    if (@intFromPtr(state.surface) == 0) {
+        std.debug.print("[Z-GRAPHICS] requestFrameCallback: surface is null\n", .{});
+        return false;
+    }
+    if (state.frame_callback != null) return true;
+    const cb = wl.wl_surface_frame(state.surface) orelse {
+        std.debug.print("[Z-GRAPHICS] requestFrameCallback: wl_surface_frame returned null\n", .{});
+        return false;
+    };
+    if (wl.wl_callback_add_listener(cb, &frame_callback_listener, state) < 0) {
+        wl.wl_callback_destroy(cb);
+        std.debug.print("[Z-GRAPHICS] requestFrameCallback: wl_callback_add_listener failed\n", .{});
+        return false;
+    }
+    state.frame_callback = cb;
+    state.frame_ready = false;
+    // CRITICAL: Do NOT call wl_surface_commit here; Vulkan WSI commits on vkQueuePresentKHR.
+    return true;
+}
+
+pub fn hasFrameCallbackPending(state: *const WaylandWindowState) bool {
+    return state.frame_callback != null;
+}
+
+pub fn consumeFrameReady(state: *WaylandWindowState) bool {
+    if (state.frame_callback == null and !state.frame_ready) {
+        return true;
+    }
+    const ready = state.frame_ready;
+    state.frame_ready = false;
+    return ready;
+}
+
+pub fn isWindowSuspended(state: *const WaylandWindowState) bool {
+    return state.suspended;
 }
 
 pub fn getPollFd(state: *const WaylandWindowState) i32 {

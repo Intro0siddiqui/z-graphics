@@ -1213,3 +1213,23 @@ pub fn readbackTexture(_: *D3D12Surface, _: ?*anyopaque, _: ?[*]u8, _: usize) bo
     std.log.err("[Z-GRAPHICS] D3D12 readbackTexture: readback heap path not yet wired", .{});
     return false;
 }
+
+pub fn requestFrameCallback(win: ?*anyopaque) bool {
+    _ = win;
+    return false;
+}
+
+pub fn hasFrameCallbackPending(win: ?*anyopaque) bool {
+    _ = win;
+    return false;
+}
+
+pub fn consumeFrameReady(win: ?*anyopaque) bool {
+    _ = win;
+    return true;
+}
+
+pub fn isWindowSuspended(win: ?*anyopaque) bool {
+    _ = win;
+    return false;
+}

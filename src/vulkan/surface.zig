@@ -548,6 +548,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
         }
 
         var swapchain: c.VkSwapchainKHR = null;
+        var selected_present_mode: u32 = c.VK_PRESENT_MODE_MAILBOX_KHR;
         if (window != null) {
             var surface_caps: c.VkSurfaceCapabilitiesKHR = undefined;
             if (c.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_device, surface, &surface_caps) != c.VK_SUCCESS) {
@@ -565,6 +566,8 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
                 break :blk null;
             }
 
+            selected_present_mode = choosePresentMode(physical_device, surface, selected_present_mode);
+
             const swapchain_info = std.mem.zeroInit(c.VkSwapchainCreateInfoKHR, .{
                 .sType = 1000001000, // VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR
                 .surface = surface,
@@ -577,7 +580,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
                 .imageSharingMode = c.VK_SHARING_MODE_EXCLUSIVE,
                 .preTransform = choosePreTransform(surface_caps),
                 .compositeAlpha = composite_alpha,
-                .presentMode = c.VK_PRESENT_MODE_MAILBOX_KHR,
+                .presentMode = selected_present_mode,
                 .clipped = 1,
                 .oldSwapchain = null,
             });
@@ -722,6 +725,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
             .swapchain_images = swapchain_images,
             .swapchain_format = swapchain_format,
             .swapchain_color_space = swapchain_color_space,
+            .present_mode = selected_present_mode,
             .image_available_semaphore = @ptrCast(image_available_semaphore),
             .render_finished_semaphores = render_finished_semaphores,
             .image_count = image_count,
@@ -943,7 +947,7 @@ pub fn replaceNativeWindow(surface: *VulkanSurface, new_window: ?*anyopaque, wid
         .imageSharingMode = c.VK_SHARING_MODE_EXCLUSIVE,
         .preTransform = choosePreTransform(caps),
         .compositeAlpha = chooseCompositeAlpha(caps.supportedCompositeAlpha),
-        .presentMode = surface.present_mode,
+        .presentMode = choosePresentMode(surface.physical_device, new_surface, surface.present_mode),
         .clipped = 1,
         .oldSwapchain = null,
     });
@@ -1204,7 +1208,7 @@ pub fn recreateSwapchain(surface: *VulkanSurface, new_width: u32, new_height: u3
         .imageSharingMode = c.VK_SHARING_MODE_EXCLUSIVE,
         .preTransform = choosePreTransform(surface_caps),
         .compositeAlpha = chooseCompositeAlpha(surface_caps.supportedCompositeAlpha),
-        .presentMode = surface.present_mode,
+        .presentMode = choosePresentMode(surface.physical_device, surface.surface, surface.present_mode),
         .clipped = 1,
         .oldSwapchain = old_swapchain,
     });
@@ -1480,6 +1484,26 @@ pub fn setMSAA(surface: *VulkanSurface, samples: u32) bool {
     surface.msaa_depth_memory = new_msaa.depth_memory;
     surface.msaa_depth_view = new_msaa.depth_view;
     return true;
+}
+
+fn choosePresentMode(physical_device: c.VkPhysicalDevice, surface: c.VkSurfaceKHR, preferred: u32) u32 {
+    if (surface == null) return preferred;
+    var mode_count: u32 = 0;
+    if (c.vkGetPhysicalDeviceSurfacePresentModesKHR(physical_device, surface, &mode_count, null) != c.VK_SUCCESS or mode_count == 0) {
+        std.debug.print("[Z-GRAPHICS] choosePresentMode: failed to query present modes, falling back to VK_PRESENT_MODE_FIFO_KHR\n", .{});
+        return c.VK_PRESENT_MODE_FIFO_KHR;
+    }
+    var modes: [16]u32 = undefined;
+    var fill_count: u32 = @min(mode_count, @as(u32, modes.len));
+    if (c.vkGetPhysicalDeviceSurfacePresentModesKHR(physical_device, surface, &fill_count, @ptrCast(&modes)) != c.VK_SUCCESS) {
+        std.debug.print("[Z-GRAPHICS] choosePresentMode: failed to read present modes, falling back to VK_PRESENT_MODE_FIFO_KHR\n", .{});
+        return c.VK_PRESENT_MODE_FIFO_KHR;
+    }
+    for (modes[0..fill_count]) |mode| {
+        if (mode == preferred) return preferred;
+    }
+    std.debug.print("[Z-GRAPHICS] choosePresentMode: preferred presentMode={d} unsupported, falling back to VK_PRESENT_MODE_FIFO_KHR\n", .{preferred});
+    return c.VK_PRESENT_MODE_FIFO_KHR;
 }
 
 pub fn setPresentMode(surface: *VulkanSurface, mode: u32) void {

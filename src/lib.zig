@@ -25,6 +25,10 @@ pub const setTextInputCallback = platform.setTextInputCallback;
 pub const setKeyExCallback = platform.setKeyExCallback;
 pub const setImeVisibilityCallback = platform.setImeVisibilityCallback;
 pub const requestImeVisibility = platform.requestImeVisibility;
+pub const requestFrameCallback = platform.requestFrameCallback;
+pub const hasFrameCallbackPending = platform.hasFrameCallbackPending;
+pub const consumeFrameReady = platform.consumeFrameReady;
+pub const isWindowSuspended = platform.isWindowSuspended;
 
 export fn _force_zgraphics_exports() void {
     _ = compositor.ZG_CompositorInitialize;
@@ -46,6 +50,10 @@ export fn _force_zgraphics_exports() void {
     _ = ZG_GetWaylandCompositor;
     _ = ZG_GetWindowPollFd;
     _ = ZG_GetNextRepeatTimeoutMs;
+    _ = ZG_RequestFrameCallback;
+    _ = ZG_HasFrameCallbackPending;
+    _ = ZG_ConsumeFrameReady;
+    _ = ZG_IsWindowSuspended;
     _ = ZG_SetWindowTitle;
     _ = ZG_GetWindowScale;
     _ = ZG_SetWindowScale;
@@ -383,6 +391,47 @@ pub export fn ZG_GetNextRepeatTimeoutMs(window: ?ZawraGraphicsHandle) callconv(.
         return vulkan.getNextRepeatTimeoutMs(window);
     }
     return -1;
+}
+
+/// Arms a Wayland `wl_surface.frame` (`wl_callback`) listener on `window`.
+/// Does NOT call `wl_surface_commit`; Vulkan WSI commits on `vkQueuePresentKHR`.
+/// Returns `false` on non-Wayland backends, null handles, or listener setup failure.
+pub export fn ZG_RequestFrameCallback(win: ?*anyopaque) callconv(.c) bool {
+    if (win == null) return false;
+    if (builtin.os.tag == .linux and !builtin.abi.isAndroid()) {
+        return vulkan.requestFrameCallback(win);
+    }
+    return false;
+}
+
+/// Returns `true` if a Wayland `wl_surface.frame` callback is currently armed on `window`.
+pub export fn ZG_HasFrameCallbackPending(win: ?*anyopaque) callconv(.c) bool {
+    if (win == null) return false;
+    if (builtin.os.tag == .linux and !builtin.abi.isAndroid()) {
+        return vulkan.hasFrameCallbackPending(win);
+    }
+    return false;
+}
+
+/// Consumes the frame-ready latch for `window`.
+/// Returns `true` when no callback is pending and none is latched, or when the
+/// last armed callback has fired. On non-Wayland backends always returns `true`.
+pub export fn ZG_ConsumeFrameReady(win: ?*anyopaque) callconv(.c) bool {
+    if (win == null) return true;
+    if (builtin.os.tag == .linux and !builtin.abi.isAndroid()) {
+        return vulkan.consumeFrameReady(win);
+    }
+    return true;
+}
+
+/// Returns `true` if the compositor has marked `window` as `XDG_TOPLEVEL_STATE_SUSPENDED`
+/// (xdg-shell v6+). Always returns `false` on non-Wayland backends or older compositors.
+pub export fn ZG_IsWindowSuspended(win: ?*anyopaque) callconv(.c) bool {
+    if (win == null) return false;
+    if (builtin.os.tag == .linux and !builtin.abi.isAndroid()) {
+        return vulkan.isWindowSuspended(win);
+    }
+    return false;
 }
 
 /// Sets the native window title (Wayland `xdg_toplevel_set_title`).

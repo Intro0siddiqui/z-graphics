@@ -1454,3 +1454,23 @@ pub fn getDeviceProperty(handle: anytype, name: u32) u32 {
     _ = name;
     return 0;
 }
+
+pub fn requestFrameCallback(win: ?*anyopaque) bool {
+    _ = win;
+    return false;
+}
+
+pub fn hasFrameCallbackPending(win: ?*anyopaque) bool {
+    _ = win;
+    return false;
+}
+
+pub fn consumeFrameReady(win: ?*anyopaque) bool {
+    _ = win;
+    return true;
+}
+
+pub fn isWindowSuspended(win: ?*anyopaque) bool {
+    _ = win;
+    return false;
+}

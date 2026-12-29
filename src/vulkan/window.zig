@@ -42,6 +42,26 @@ pub fn getNextRepeatTimeoutMs(window: ?*anyopaque) i32 {
     return platform.getNextRepeatTimeoutMs(window);
 }
 
+pub fn requestFrameCallback(window: ?*anyopaque) bool {
+    if (!is_desktop_linux) return false;
+    return platform.requestFrameCallback(window);
+}
+
+pub fn hasFrameCallbackPending(window: ?*anyopaque) bool {
+    if (!is_desktop_linux) return false;
+    return platform.hasFrameCallbackPending(window);
+}
+
+pub fn consumeFrameReady(window: ?*anyopaque) bool {
+    if (!is_desktop_linux) return true;
+    return platform.consumeFrameReady(window);
+}
+
+pub fn isWindowSuspended(window: ?*anyopaque) bool {
+    if (!is_desktop_linux) return false;
+    return platform.isWindowSuspended(window);
+}
+
 pub fn setPointerCallback(cb: ?*const fn (u32, f32, f32, u32, u32) callconv(.c) void) void {
     if (is_linux) platform.setPointerCallback(cb);
 }

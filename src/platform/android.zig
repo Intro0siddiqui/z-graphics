@@ -170,6 +170,26 @@ pub fn getNextRepeatTimeoutMs(window: ?*anyopaque) i32 {
     return -1;
 }
 
+pub fn requestFrameCallback(window: ?*anyopaque) bool {
+    _ = window;
+    return false;
+}
+
+pub fn hasFrameCallbackPending(window: ?*anyopaque) bool {
+    _ = window;
+    return false;
+}
+
+pub fn consumeFrameReady(window: ?*anyopaque) bool {
+    _ = window;
+    return true;
+}
+
+pub fn isWindowSuspended(window: ?*anyopaque) bool {
+    _ = window;
+    return false;
+}
+
 pub fn setChildSurfaceDesync(subsurface: ?*anyopaque) void {
     _ = subsurface;
 }

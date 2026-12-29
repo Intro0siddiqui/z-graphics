@@ -83,6 +83,22 @@ pub fn requestImeVisibility(window: ?*anyopaque, visible: bool) void {
     backend.requestImeVisibility(window, visible);
 }
 
+pub fn requestFrameCallback(window: ?*anyopaque) bool {
+    return backend.requestFrameCallback(window);
+}
+
+pub fn hasFrameCallbackPending(window: ?*anyopaque) bool {
+    return backend.hasFrameCallbackPending(window);
+}
+
+pub fn consumeFrameReady(window: ?*anyopaque) bool {
+    return backend.consumeFrameReady(window);
+}
+
+pub fn isWindowSuspended(window: ?*anyopaque) bool {
+    return backend.isWindowSuspended(window);
+}
+
 test "child-surface helpers handle null pointers safely" {
     setChildSurfaceDesync(null);
     setChildSurfacePassthroughInput(null, null);
@@ -112,4 +128,18 @@ test "event loop helpers return -1 for null and stub handles" {
     try std.testing.expectEqual(@as(i32, -1), getWindowPollFd(ptr));
     try std.testing.expectEqual(@as(i32, -1), getNextRepeatTimeoutMs(null));
     try std.testing.expectEqual(@as(i32, -1), getNextRepeatTimeoutMs(ptr));
+}
+
+test "frame pacing helpers return safe defaults for null and stub handles" {
+    const std = @import("std");
+    var dummy: u8 = 0;
+    const ptr: ?*anyopaque = @ptrCast(&dummy);
+    try std.testing.expect(!requestFrameCallback(null));
+    try std.testing.expect(!requestFrameCallback(ptr));
+    try std.testing.expect(!hasFrameCallbackPending(null));
+    try std.testing.expect(!hasFrameCallbackPending(ptr));
+    try std.testing.expect(consumeFrameReady(null));
+    try std.testing.expect(consumeFrameReady(ptr));
+    try std.testing.expect(!isWindowSuspended(null));
+    try std.testing.expect(!isWindowSuspended(ptr));
 }
