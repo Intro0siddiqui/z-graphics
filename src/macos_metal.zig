@@ -262,10 +262,76 @@ pub fn createWindow(width: u32, height: u32) ?*anyopaque {
     return window;
 }
 
+pub const ScrollEventFn = *const fn (f32, f32, f64, f64, u32, u32, u32) callconv(.c) void;
+pub const TextInputEventFn = *const fn ([*]const u8, u32, ?*anyopaque) callconv(.c) void;
+pub const KeyExEventFn = *const fn (u32, u32, u32, u32, ?*anyopaque) callconv(.c) void;
+
+var global_scroll_callback: ?ScrollEventFn = null;
+var global_text_input_callback: ?TextInputEventFn = null;
+var global_key_ex_callback: ?KeyExEventFn = null;
+var global_window_scale: f32 = 1.0;
+var global_window_user_data: ?*anyopaque = null;
+
+pub fn setScrollCallback(cb: ?ScrollEventFn) void {
+    global_scroll_callback = cb;
+}
+
+pub fn setTextInputCallback(_: ?*anyopaque, cb: ?TextInputEventFn) void {
+    global_text_input_callback = cb;
+}
+
+pub fn setKeyExCallback(_: ?*anyopaque, cb: ?KeyExEventFn) void {
+    global_key_ex_callback = cb;
+}
+
+pub fn getWindowScale(window: ?*anyopaque) f32 {
+    if (builtin.os.tag != .macos) return 1.0;
+    if (global_window_scale > 0.0 and global_window_scale != 1.0) return global_window_scale;
+    if (window) |win| {
+        const FnBackingScale = *const fn (?*anyopaque, ?*anyopaque) callconv(.c) f64;
+        if (p_objc_msgSend) |send| {
+            const f: FnBackingScale = @ptrCast(send);
+            const scale = f(win, sel("backingScaleFactor"));
+            if (scale > 0.0) return @floatCast(scale);
+        }
+    }
+    return if (global_window_scale > 0.0) global_window_scale else 1.0;
+}
+
+pub fn setWindowScale(_: ?*anyopaque, scale: f32) void {
+    if (scale > 0.0) global_window_scale = scale;
+}
+
+pub fn setWindowUserData(_: ?*anyopaque, user_data: ?*anyopaque) void {
+    global_window_user_data = user_data;
+}
+
+pub fn getWindowUserData(_: ?*anyopaque) ?*anyopaque {
+    return global_window_user_data;
+}
+
+pub fn flush(_: ?*anyopaque) void {}
+
+pub fn getNativeDisplayHandle(_: ?*anyopaque) ?*anyopaque {
+    if (builtin.os.tag != .macos) return null;
+    const ns_app_cls = getClass("NSApplication") orelse return null;
+    return msgSend0(ns_app_cls, sel("sharedApplication"));
+}
+
+pub fn getNativeSurfaceHandle(window: ?*anyopaque) ?*anyopaque {
+    if (builtin.os.tag != .macos) return null;
+    const win = window orelse return null;
+    return msgSend0(win, sel("contentView"));
+}
+
 pub fn destroyWindow(window: ?*anyopaque) void {
     if (builtin.os.tag != .macos) return;
     global_pointer_callback = null;
     global_keyboard_callback = null;
+    global_scroll_callback = null;
+    global_text_input_callback = null;
+    global_key_ex_callback = null;
+    global_window_user_data = null;
     if (window) |win| {
         _ = msgSend0(win, sel("close"));
     }

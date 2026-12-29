@@ -104,7 +104,7 @@ pub fn resize(state: *CompositorState, new_width: u32, new_height: u32) bool {
     } else false;
 
     if (is_windowed) {
-        if (builtin.os.tag == .linux or builtin.os.tag == .macos) {
+        if (builtin.os.tag == .linux or builtin.os.tag == .macos or builtin.os.tag == .windows) {
             if (!zg.recreateSwapchainChecked(old_surface, new_width, new_height)) {
                 std.debug.print("[Z-GRAPHICS] CompositorState.resize: recreateSwapchain failed for windowed surface ({d}x{d}); keeping existing surface\n", .{ new_width, new_height });
                 return false;
@@ -127,7 +127,7 @@ pub fn resize(state: *CompositorState, new_width: u32, new_height: u32) bool {
     };
     var actual_width = new_width;
     var actual_height = new_height;
-    if (builtin.os.tag == .linux or builtin.os.tag == .macos) {
+    if (builtin.os.tag == .linux or builtin.os.tag == .macos or builtin.os.tag == .windows) {
         // Read back the size the backend actually created the surface at.
         const new_surf: *const zg.ZawraGraphicsSurface = @ptrCast(@alignCast(new_surface));
         if (new_surf.width != 0) actual_width = new_surf.width;

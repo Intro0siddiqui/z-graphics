@@ -13,6 +13,7 @@ pub const D3D12Surface = struct {
     fence_value: u64,
     width: u32,
     height: u32,
+    vsync_enabled: bool = true,
 };
 
 const HWND = *anyopaque;
@@ -523,7 +524,8 @@ pub fn present(surface: *D3D12Surface) void {
         const vtbl = @as(*const [*]const *anyopaque, @ptrCast(@alignCast(sc))).*;
         var presentFn: ?*const fn (*anyopaque, u32, u32) callconv(.c) HRESULT = undefined;
         if (true) presentFn = @as(*const fn (*anyopaque, u32, u32) callconv(.c) HRESULT, @ptrCast(vtbl[8]));
-        if (presentFn) |fn_ptr| _ = fn_ptr(sc, 1, 0);
+        const sync_interval: u32 = if (surface.vsync_enabled) 1 else 0;
+        if (presentFn) |fn_ptr| _ = fn_ptr(sc, sync_interval, 0);
     }
 }
 
@@ -1034,4 +1036,180 @@ pub fn getDeviceProperty(handle: anytype, name: u32) u32 {
     _ = handle;
     _ = name;
     return 0;
+}
+
+// ============================================================================
+// Wave 1 Cross-Platform Parity Helpers (Win32 / D3D12)
+// ============================================================================
+
+pub const PointerEventFn = *const fn (u32, f32, f32, u32, u32) callconv(.c) void;
+pub const ScrollEventFn = *const fn (f32, f32, f64, f64, u32, u32, u32) callconv(.c) void;
+pub const KeyboardEventFn = *const fn (u32, u32, u32) callconv(.c) void;
+pub const TextInputEventFn = *const fn ([*]const u8, u32, ?*anyopaque) callconv(.c) void;
+pub const KeyExEventFn = *const fn (u32, u32, u32, u32, ?*anyopaque) callconv(.c) void;
+
+var global_pointer_callback: ?PointerEventFn = null;
+var global_scroll_callback: ?ScrollEventFn = null;
+var global_keyboard_callback: ?KeyboardEventFn = null;
+var global_text_input_callback: ?TextInputEventFn = null;
+var global_key_ex_callback: ?KeyExEventFn = null;
+var global_window_scale: f32 = 1.0;
+var global_window_user_data: ?*anyopaque = null;
+
+const MSG = extern struct {
+    hwnd: ?HWND,
+    message: u32,
+    wParam: usize,
+    lParam: isize,
+    time: u32,
+    pt_x: i32,
+    pt_y: i32,
+};
+
+const PM_REMOVE: u32 = 0x0001;
+
+extern "user32" fn DestroyWindow(hWnd: HWND) callconv(.c) c_int;
+extern "user32" fn PeekMessageA(lpMsg: *MSG, hWnd: ?HWND, wMsgFilterMin: u32, wMsgFilterMax: u32, wRemoveMsg: u32) callconv(.c) c_int;
+extern "user32" fn TranslateMessage(lpMsg: *const MSG) callconv(.c) c_int;
+extern "user32" fn DispatchMessageA(lpMsg: *const MSG) callconv(.c) isize;
+extern "user32" fn GetDpiForWindow(hWnd: HWND) callconv(.c) u32;
+
+pub fn destroyWindow(window: ?*anyopaque) void {
+    if (builtin.os.tag != .windows) return;
+    global_pointer_callback = null;
+    global_scroll_callback = null;
+    global_keyboard_callback = null;
+    global_text_input_callback = null;
+    global_key_ex_callback = null;
+    global_window_user_data = null;
+    if (window) |win| {
+        _ = DestroyWindow(@ptrCast(win));
+    }
+}
+
+pub fn flush(_: ?*anyopaque) void {}
+
+pub fn pollEvents(window: ?*anyopaque) void {
+    if (builtin.os.tag != .windows) return;
+    var msg: MSG = undefined;
+    const hwnd: ?HWND = if (window) |w| @ptrCast(w) else null;
+    while (PeekMessageA(&msg, hwnd, 0, 0, PM_REMOVE) != 0) {
+        _ = TranslateMessage(&msg);
+        _ = DispatchMessageA(&msg);
+    }
+}
+
+pub fn setPointerCallback(cb: ?PointerEventFn) void {
+    global_pointer_callback = cb;
+}
+
+pub fn setScrollCallback(cb: ?ScrollEventFn) void {
+    global_scroll_callback = cb;
+}
+
+pub fn setKeyboardCallback(cb: ?KeyboardEventFn) void {
+    global_keyboard_callback = cb;
+}
+
+pub fn setTextInputCallback(_: ?*anyopaque, cb: ?TextInputEventFn) void {
+    global_text_input_callback = cb;
+}
+
+pub fn setKeyExCallback(_: ?*anyopaque, cb: ?KeyExEventFn) void {
+    global_key_ex_callback = cb;
+}
+
+pub fn getWindowScale(window: ?*anyopaque) f32 {
+    if (builtin.os.tag != .windows) return 1.0;
+    if (global_window_scale > 0.0 and global_window_scale != 1.0) return global_window_scale;
+    if (window) |win| {
+        const dpi = GetDpiForWindow(@ptrCast(win));
+        if (dpi > 0) return @as(f32, @floatFromInt(dpi)) / 96.0;
+    }
+    return if (global_window_scale > 0.0) global_window_scale else 1.0;
+}
+
+pub fn setWindowScale(_: ?*anyopaque, scale: f32) void {
+    if (scale > 0.0) global_window_scale = scale;
+}
+
+pub fn setWindowUserData(_: ?*anyopaque, user_data: ?*anyopaque) void {
+    global_window_user_data = user_data;
+}
+
+pub fn getWindowUserData(_: ?*anyopaque) ?*anyopaque {
+    return global_window_user_data;
+}
+
+pub fn getNativeDisplayHandle(_: ?*anyopaque) ?*anyopaque {
+    if (builtin.os.tag != .windows) return null;
+    return @ptrCast(GetModuleHandleA(null));
+}
+
+pub fn getNativeSurfaceHandle(window: ?*anyopaque) ?*anyopaque {
+    if (builtin.os.tag != .windows) return null;
+    return window;
+}
+
+pub fn setVSync(surface: *D3D12Surface, enabled: bool) void {
+    surface.vsync_enabled = enabled;
+}
+
+pub fn recreateSwapchain(surface: *D3D12Surface, width: u32, height: u32) bool {
+    if (builtin.os.tag != .windows) return false;
+    if (width == 0 or height == 0) return false;
+    const sc = surface.swapchain orelse return false;
+
+    if (surface.command_queue) |queue| {
+        if (surface.fence) |fence| {
+            const q_vtbl = @as(*const [*]const *anyopaque, @ptrCast(@alignCast(queue))).*;
+            const Signal = @as(*const fn (*anyopaque, *anyopaque, u64) callconv(.c) HRESULT, @ptrCast(q_vtbl[14]));
+            surface.fence_value += 1;
+            _ = Signal(queue, fence, surface.fence_value);
+
+            const f_vtbl = @as(*const [*]const *anyopaque, @ptrCast(@alignCast(fence))).*;
+            const GetCompletedValue = @as(*const fn (*anyopaque) callconv(.c) u64, @ptrCast(f_vtbl[12]));
+            while (GetCompletedValue(fence) < surface.fence_value) {}
+        }
+    }
+
+    const sc_vtbl = @as(*const [*]const *anyopaque, @ptrCast(@alignCast(sc))).*;
+    const ResizeBuffers = @as(
+        *const fn (*anyopaque, u32, u32, u32, u32, u32) callconv(.c) HRESULT,
+        @ptrCast(sc_vtbl[13]),
+    );
+    const hr = ResizeBuffers(sc, 0, width, height, 0, 0);
+    if (hr < 0) {
+        std.log.err("[Z-GRAPHICS] D3D12 ResizeBuffers({d}x{d}) failed: HRESULT=0x{x}", .{ width, height, @as(u32, @bitCast(hr)) });
+        return false;
+    }
+    surface.width = width;
+    surface.height = height;
+    return true;
+}
+
+pub fn uploadTexture(_: *D3D12Surface, _: ?*anyopaque, _: ?*const anyopaque, _: usize) bool {
+    std.log.err("[Z-GRAPHICS] D3D12 uploadTexture: staging upload heap path not yet wired", .{});
+    return false;
+}
+
+pub fn uploadTextureRegion(
+    _: *D3D12Surface,
+    _: ?*anyopaque,
+    _: i32,
+    _: u32,
+    _: u32,
+    _: u32,
+    _: []const u8,
+    _: u32,
+    _: u32,
+    _: u32,
+) bool {
+    std.log.err("[Z-GRAPHICS] D3D12 uploadTextureRegion: partial staging upload path not yet wired", .{});
+    return false;
+}
+
+pub fn readbackTexture(_: *D3D12Surface, _: ?*anyopaque, _: ?[*]u8, _: usize) bool {
+    std.log.err("[Z-GRAPHICS] D3D12 readbackTexture: readback heap path not yet wired", .{});
+    return false;
 }

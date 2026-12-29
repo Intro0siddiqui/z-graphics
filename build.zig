@@ -44,6 +44,13 @@ pub fn build(b: *std.Build) void {
         lib_mod.addImport("wayland_c", wm);
     }
 
+    if (target.result.os.tag == .windows) {
+        lib_mod.linkSystemLibrary("d3d12", .{});
+        lib_mod.linkSystemLibrary("dxgi", .{});
+        lib_mod.linkSystemLibrary("user32", .{});
+        lib_mod.linkSystemLibrary("kernel32", .{});
+    }
+
     // Build the static library
     const static_lib = b.addLibrary(.{
         .linkage = .static,
