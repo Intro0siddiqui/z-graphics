@@ -719,7 +719,7 @@ pub fn importTextureFD(surface: *VulkanSurface, fd: i32, desc: *const zgraphics.
             .format = c.VK_FORMAT_R8G8B8A8_UNORM,
             .tiling = candidate.tiling,
             .initialLayout = c.VK_IMAGE_LAYOUT_UNDEFINED,
-            .usage = c.VK_IMAGE_USAGE_TRANSFER_DST_BIT | c.VK_IMAGE_USAGE_SAMPLED_BIT,
+            .usage = c.VK_IMAGE_USAGE_SAMPLED_BIT,
             .sharingMode = c.VK_SHARING_MODE_EXCLUSIVE,
             .samples = c.VK_SAMPLE_COUNT_1_BIT,
         });
@@ -843,7 +843,7 @@ pub fn importTextureDMABuf(
         .format = vk_format,
         .tiling = if (has_modifier) c.VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT else c.VK_IMAGE_TILING_LINEAR,
         .initialLayout = c.VK_IMAGE_LAYOUT_UNDEFINED,
-        .usage = c.VK_IMAGE_USAGE_SAMPLED_BIT | c.VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+        .usage = c.VK_IMAGE_USAGE_SAMPLED_BIT,
         .sharingMode = c.VK_SHARING_MODE_EXCLUSIVE,
         .samples = c.VK_SAMPLE_COUNT_1_BIT,
     });
