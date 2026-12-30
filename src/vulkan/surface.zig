@@ -296,6 +296,8 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
             "VK_KHR_external_memory",
             "VK_KHR_external_memory_fd",
             "VK_EXT_external_memory_dma_buf",
+            "VK_KHR_external_fence",
+            "VK_KHR_external_fence_fd",
             "VK_KHR_image_format_list",
             "VK_EXT_image_drm_format_modifier",
             "VK_KHR_swapchain",
