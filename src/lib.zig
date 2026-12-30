@@ -80,6 +80,7 @@ export fn _force_zgraphics_exports() void {
     _ = ZG_AndroidDispatchTouch;
     _ = ZG_AndroidDispatchText;
     _ = ZG_AndroidDispatchKey;
+    _ = ZG_GetVulkanContext;
 }
 
 /// The internal structure representing a graphics surface.
@@ -167,6 +168,42 @@ pub export fn ZG_DestroySurface(handle: ZawraGraphicsHandle) void {
     if (builtin.os.tag == .linux) vulkan.destroySurface(@ptrCast(@alignCast(handle)));
     if (builtin.os.tag == .macos) macos_metal.destroySurface(@ptrCast(@alignCast(handle)));
     if (builtin.os.tag == .windows) windows_d3d12.destroySurface(@ptrCast(@alignCast(handle)));
+}
+
+pub const ZawraVulkanContext = extern struct {
+    instance: ?*anyopaque = null,
+    physical_device: ?*anyopaque = null,
+    device: ?*anyopaque = null,
+    queue: ?*anyopaque = null,
+    graphics_queue_family: u32 = 0,
+    api_version: u32 = 0,
+    get_instance_proc_addr: ?*const anyopaque = null,
+    get_device_proc_addr: ?*const anyopaque = null,
+};
+
+comptime {
+    if (@sizeOf(*anyopaque) == 8) {
+        if (@sizeOf(ZawraVulkanContext) != 56) @compileError("ZawraVulkanContext ABI size mismatch");
+        if (@alignOf(ZawraVulkanContext) != 8) @compileError("ZawraVulkanContext ABI alignment mismatch");
+        if (@offsetOf(ZawraVulkanContext, "instance") != 0) @compileError("ZawraVulkanContext.instance offset mismatch");
+        if (@offsetOf(ZawraVulkanContext, "physical_device") != 8) @compileError("ZawraVulkanContext.physical_device offset mismatch");
+        if (@offsetOf(ZawraVulkanContext, "device") != 16) @compileError("ZawraVulkanContext.device offset mismatch");
+        if (@offsetOf(ZawraVulkanContext, "queue") != 24) @compileError("ZawraVulkanContext.queue offset mismatch");
+        if (@offsetOf(ZawraVulkanContext, "graphics_queue_family") != 32) @compileError("ZawraVulkanContext.graphics_queue_family offset mismatch");
+        if (@offsetOf(ZawraVulkanContext, "api_version") != 36) @compileError("ZawraVulkanContext.api_version offset mismatch");
+        if (@offsetOf(ZawraVulkanContext, "get_instance_proc_addr") != 40) @compileError("ZawraVulkanContext.get_instance_proc_addr offset mismatch");
+        if (@offsetOf(ZawraVulkanContext, "get_device_proc_addr") != 48) @compileError("ZawraVulkanContext.get_device_proc_addr offset mismatch");
+    }
+}
+
+pub export fn ZG_GetVulkanContext(handle: ?ZawraGraphicsHandle, out_ctx: ?*ZawraVulkanContext) callconv(.c) bool {
+    const out = out_ctx orelse return false;
+    out.* = .{};
+    const h = handle orelse return false;
+    if (builtin.os.tag == .linux) {
+        return vulkan.getVulkanContext(@ptrCast(@alignCast(h)), out);
+    }
+    return false;
 }
 
 pub export fn ZG_SwapBuffers(handle: ZawraGraphicsHandle) void {
@@ -1801,4 +1838,19 @@ test "WindowBackendKind enum values re-exported from lib.zig" {
     try std.testing.expectEqual(@as(u32, 3), @backingInt(WindowBackendKind.cocoa));
     try std.testing.expectEqual(@as(u32, 4), @backingInt(WindowBackendKind.win32));
     try std.testing.expectEqual(@as(u32, 5), @backingInt(WindowBackendKind.android));
+}
+
+test "ZawraVulkanContext layout matches C ABI expectations" {
+    if (@sizeOf(*anyopaque) == 8) {
+        try std.testing.expectEqual(@as(usize, 0), @offsetOf(ZawraVulkanContext, "instance"));
+        try std.testing.expectEqual(@as(usize, 8), @offsetOf(ZawraVulkanContext, "physical_device"));
+        try std.testing.expectEqual(@as(usize, 16), @offsetOf(ZawraVulkanContext, "device"));
+        try std.testing.expectEqual(@as(usize, 24), @offsetOf(ZawraVulkanContext, "queue"));
+        try std.testing.expectEqual(@as(usize, 32), @offsetOf(ZawraVulkanContext, "graphics_queue_family"));
+        try std.testing.expectEqual(@as(usize, 36), @offsetOf(ZawraVulkanContext, "api_version"));
+        try std.testing.expectEqual(@as(usize, 40), @offsetOf(ZawraVulkanContext, "get_instance_proc_addr"));
+        try std.testing.expectEqual(@as(usize, 48), @offsetOf(ZawraVulkanContext, "get_device_proc_addr"));
+        try std.testing.expectEqual(@as(usize, 8), @alignOf(ZawraVulkanContext));
+        try std.testing.expectEqual(@as(usize, 56), @sizeOf(ZawraVulkanContext));
+    }
 }

@@ -145,6 +145,28 @@ pub fn getDeviceProperty(handle: *VulkanSurface, name: u32) u32 {
     return 0;
 }
 
+pub fn getVulkanContext(surface: *VulkanSurface, out_ctx: *zgraphics.ZawraVulkanContext) bool {
+    out_ctx.* = .{};
+    if (surface.instance == null or surface.physical_device == null or surface.device == null or surface.graphics_queue == null) {
+        std.debug.print(
+            "[Z-GRAPHICS] getVulkanContext: incomplete Vulkan handles (instance={any}, physical_device={any}, device={any}, queue={any})\n",
+            .{ surface.instance, surface.physical_device, surface.device, surface.graphics_queue },
+        );
+        return false;
+    }
+    out_ctx.* = .{
+        .instance = surface.instance,
+        .physical_device = surface.physical_device,
+        .device = surface.device,
+        .queue = surface.graphics_queue,
+        .graphics_queue_family = surface.graphics_queue_family,
+        .api_version = surface.api_version,
+        .get_instance_proc_addr = @ptrCast(&c.vkGetInstanceProcAddr),
+        .get_device_proc_addr = @ptrCast(&c.vkGetDeviceProcAddr),
+    };
+    return true;
+}
+
 pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurface {
     // A zero extent can never produce a valid image/swapchain. The windowed
     // path below clamps against the surface capabilities, but the headless
@@ -183,6 +205,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
 
         const api_versions = [_]u32{ c.VK_MAKE_VERSION(1, 1, 0), c.VK_API_VERSION_1_0 };
         var instance: c.VkInstance = null;
+        var selected_api_version: u32 = 0;
         outer: for (api_versions) |api_ver| {
             const app_info = std.mem.zeroInit(c.VkApplicationInfo, .{
                 .sType = c.VK_STRUCTURE_TYPE_APPLICATION_INFO,
@@ -204,6 +227,7 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
                     .ppEnabledExtensionNames = @ptrCast(extension_set.ptr),
                 };
                 if (c.vkCreateInstance(&create_info, null, &instance) == c.VK_SUCCESS) {
+                    selected_api_version = api_ver;
                     if (api_ver == c.VK_API_VERSION_1_0) {
                         std.debug.print("[Z-GRAPHICS] createSurface: Vulkan 1.1 instance creation failed; fell back to Vulkan 1.0\n", .{});
                     }
@@ -714,6 +738,8 @@ pub fn createSurface(window: ?*anyopaque, width: u32, height: u32) ?*VulkanSurfa
             .device = device,
             .graphics_queue = graphics_queue,
             .queue_family = graphics_family.?,
+            .graphics_queue_family = graphics_family.?,
+            .api_version = selected_api_version,
             .surface = surface,
             .image = image,
             .image_memory = image_memory,

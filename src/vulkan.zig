@@ -22,6 +22,7 @@ pub const VertexAttribute = c_abi.VertexAttribute;
 
 // types
 pub const VulkanSurface = types.VulkanSurface;
+pub const ZawraVulkanContext = types.ZawraVulkanContext;
 pub const VulkanBuffer = types.VulkanBuffer;
 pub const LayerState = types.LayerState;
 pub const LayerPushConstants = types.LayerPushConstants;
@@ -79,6 +80,7 @@ pub const androidDispatchKey = window.androidDispatchKey;
 
 // surface
 pub const getDeviceProperty = surface.getDeviceProperty;
+pub const getVulkanContext = surface.getVulkanContext;
 pub const createSurface = surface.createSurface;
 pub const destroySurface = surface.destroySurface;
 pub const detachNativeWindow = surface.detachNativeWindow;

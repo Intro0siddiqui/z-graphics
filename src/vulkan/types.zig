@@ -46,12 +46,16 @@ pub const YcbcrPipelineVariant = struct {
     layout: c.VkPipelineLayout = null,
 };
 
+pub const ZawraVulkanContext = zgraphics.ZawraVulkanContext;
+
 pub const VulkanSurface = struct {
     instance: c.VkInstance,
     physical_device: c.VkPhysicalDevice,
     device: c.VkDevice,
     graphics_queue: c.VkQueue,
     queue_family: u32,
+    graphics_queue_family: u32 = 0,
+    api_version: u32 = 0,
     surface: c.VkSurfaceKHR,
     image: c.VkImage,
     image_memory: c.VkDeviceMemory,
