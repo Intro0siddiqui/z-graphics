@@ -898,7 +898,7 @@ pub fn importTextureDMABuf(
         return null;
     }
 
-    const is_xrgb = (info.drm_format == c.DRM_FORMAT_XRGB8888 or info.drm_format == c.DRM_FORMAT_XBGR8888 or vk_format == c.VK_FORMAT_B8G8R8A8_UNORM);
+    const is_xrgb = (info.drm_format == c.DRM_FORMAT_XRGB8888 or info.drm_format == c.DRM_FORMAT_XBGR8888);
     const tex = finishImportedTexture(surface, image, memory, info.width, info.height, vk_format, .R8G8B8A8_Unorm, is_xrgb);
     if (tex != null) {
         if (builtin.mode == .debug) std.debug.print("[Z-GRAPHICS] importTextureDMABuf: success fd={d} {}x{} stride={d} offset={d} format=0x{x} modifier=0x{x}\n", .{ info.fd, info.width, info.height, info.stride, info.offset, info.drm_format, info.drm_modifier });
