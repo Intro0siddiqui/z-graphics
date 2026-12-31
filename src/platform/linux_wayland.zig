@@ -435,15 +435,20 @@ fn keyboard_key(data: ?*anyopaque, keyboard: ?*wl.wl_keyboard, serial: u32, time
     const state: *WaylandWindowState = @ptrCast(@alignCast(data.?));
     const is_down = (key_state != 0);
 
-    // Explicitly track modifier keys directly to prevent any ordering race with modifiers event
+    // Explicitly track modifier keys directly to prevent any ordering race with modifiers event.
+    // Also cancel any active key repeat when a shortcut modifier (Ctrl/Alt/Meta) is released
+    // so chords like Ctrl+Tab never keep auto-repeating if key-up arrives out of order.
     if (key == 42 or key == 54) { // KEY_LEFTSHIFT, KEY_RIGHTSHIFT
         state.shift_pressed = is_down;
     } else if (key == 29 or key == 97) { // KEY_LEFTCTRL, KEY_RIGHTCTRL
         state.ctrl_pressed = is_down;
+        if (!is_down) state.repeat_key = null;
     } else if (key == 56 or key == 100) { // KEY_LEFTALT, KEY_RIGHTALT
         state.alt_pressed = is_down;
+        if (!is_down) state.repeat_key = null;
     } else if (key == 125 or key == 126) { // KEY_LEFTMETA, KEY_RIGHTMETA
         state.meta_pressed = is_down;
+        if (!is_down) state.repeat_key = null;
     }
 
     // Exclude modifier and lock keys from key repeat:
